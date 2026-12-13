@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="docs/assets/logo.png" alt="BH2018-LOC-RENASCI Logo" width="164"><br>
-  <h1>BH2018-LOC-RENASCI</h1>
+  <img src="docs/assets/logo.png" alt="BH2018-LOC-RENASCI-B24 Logo" width="164"><br>
+  <h1>BH2018-LOC-RENASCI-B24</h1>
   <p>Local compatible offline solution for Honkai Impact 3rd SEA Android V2.4 (2018), featuring a Python local server, build-time data synthesis, native client patches, and builder main package.</p>
 
 [简体中文](README.md) | English
@@ -41,7 +41,7 @@
 
 ## Overview
 
-**BH2018-LOC-RENASCI** provides an offline local-server implementation for Honkai Impact 3rd SEA Android V2.4 (2018), including a self-written Python local server, build-time Unity asset synthesis (`baked24.unity3d` / `DataVersion.unity3d`), native Android launcher, built-in Save Editor, and in-game GM overlay.
+**BH2018-LOC-RENASCI-B24** provides an offline local-server implementation for Honkai Impact 3rd SEA Android V2.4 (2018), including a self-written Python local server, build-time Unity asset synthesis (`baked24.unity3d` / `DataVersion.unity3d`), native Android launcher, built-in Save Editor, and in-game GM overlay.
 
 ## Quick Start
 

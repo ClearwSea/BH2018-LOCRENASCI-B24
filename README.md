@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/assets/logo.png" alt="BH2018-LOC-RENASCI Logo" width="164"><br>
+  <img src="docs/assets/logo.png" alt="BH2018-LOC-RENASCI-B24 Logo" width="164"><br>
   <h1>BH2018-LOC-RENASCI-B24</h1>
   <p>面向崩坏BH3_SEA Android V2.4客户端的本地兼容离线运行方案，提供 Python 自写本地服务端、构建期数据合成、客户端原生补丁与配套构建主包。</p>
 
@@ -49,9 +49,9 @@
 
 ---
 
-## BH2018-LOC-RENASCI 是什么
+## BH2018-LOC-RENASCI-B24 是什么
 
-**BH2018-LOCRENASCI** 是面向 Android 2.4（2018 年版本）的本地离线运行与兼容适配源码项目。仓库提供本项目自行用 **Python 编写的本地服务端**、构建期客户端数据合成与汉化适配、ARM32 客户端原生补丁、外置视频转换脚本以及 Android 宿主启动组件。
+**BH2018-LOCRENASCI-B24** 是面向 Android 2.4（2018 年版本）的本地离线运行与兼容适配源码项目。仓库提供本项目自行用 **Python 编写的本地服务端**、构建期客户端数据合成与汉化适配、ARM32 客户端原生补丁、外置视频转换脚本以及 Android 宿主启动组件。
 
 本项目采用 **总仓底座 + 版本构建主包** 分离架构：通用 Windows 离线打包器底座位于 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder)，本仓库提供 2018（V2.4）版本的构建主包与全部自有源码，可从 [Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases) 下载主包 ZIP 后直接导入底座使用。版本变更见 [更新日志](CHANGELOG.md)。
 
@@ -66,14 +66,14 @@
 - **构建期现场资源适配**：构建时直接从用户提供的**国服体验版 2.4** 与 **东南亚服 2.4** 客户端提取并现场合成本地数据
 - **Android 宿主与内置工具**：提供原生启动控制台、ARM32 Python（Chaquopy）承载层、内置存档编辑与模板生成、存档导入/导出、本地深渊/战场/活动控制与游戏内 GM 调试能力。
 - **双模式构建器**：支持 Windows 图形界面（launch_gui.py / 构建器.exe）与命令行（python -m packager），依次完成表单恢复、项目规则应用、兼容补丁、资源转换与 APK 组装
-- **通用底座多版本共存**：通过 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder) 底座导入 `bh3-2018` 主包，可与 2017（V1.9）主包在同一底座中共存、自由切换与回退，配置与密钥相互隔离。
+- **通用底座多版本共存**：通过 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder) 底座导入 `BH2018-LOCRENASCI-B24` 主包，可与 2017（V1.9）主包在同一底座中共存、自由切换与回退，配置与密钥相互隔离。
 
 ## ⚠️ 重要说明与前提边界
 
 > [!CAUTION]
 > **素材与许可边界**
 >
-> 本仓库**不提供**原始游戏客户端和完整游戏资源包。游戏客户端、官方数据表、原生库和音视频均由外部输入提供。配套补充图片（应用图标、公告头图、补给海报、舰桥轮播图等）及 16 段补充 CG 作为独立非开源补充资源包（`BH2018-Supplements`）在构建期按清单校验加载，不进入本仓库源码、构建主包或 CI，也不适用本项目 MIT 源码许可。
+> 本仓库**不提供**原始游戏客户端和完整游戏资源包。游戏客户端、官方数据表、原生库和音视频均由外部输入提供。配套补充图片（应用图标、公告头图、补给海报、舰桥轮播图等）及 16 段补充 CG 作为独立非开源补充资源包（`BH2018-LOCRENASCI-B24-Supplements`）在构建期按清单校验加载，不进入本仓库源码、构建主包或 CI，也不适用本项目 MIT 源码许可。
 
 > [!WARNING]
 > **存档、签名密钥与参考哈希提示**
@@ -91,7 +91,7 @@
 
 | 方式 | 从哪里开始 |
 | --- | --- |
-| **使用 Windows 图形构建器（推荐）** | 从 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases) 下载通用底座，再从本仓 [Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases) 下载 `bh3-2018` 构建主包导入构建 |
+| **使用 Windows 图形构建器（推荐）** | 从 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases) 下载通用底座，再从本仓 [Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases) 下载 `BH2018-LOCRENASCI-B24` 构建主包导入构建 |
 | **使用命令行构建** | 在底座 Python 环境下执行 `python -m packager24 --sea-xapk ... --donor-apk ... --resources7x ... --supplements ... --tools-dir ... --output-dir ...` |
 | **自行阅读、修改与扩展源码** | 浏览 `src/modules24/`、`src/packager24/` 与 `src/probe/`，运行 `python -m unittest discover -s tests -v`（离线反汇编相关扩展自测需安装 `capstone`） |
 
@@ -102,7 +102,7 @@
 | 文件 | 来源 | 用途与更新方式 |
 | --- | --- | --- |
 | `BH-LOCRENASCI-Builder-Base-Windows-x64.zip` | [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases) | **通用底座**：宿主入口、Python、Android SDK/JDK、FFmpeg/Zig 等离线工具链；仅在工具链变更时更新 |
-| `BH2018-LOCRENASCI-B24-Builder-Main-v<版本>.zip` | [本仓 Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases) | **2018 构建主包**：本版本构建界面、服务端、补丁与规则源码；通过底座导入，可与 2017 主包共存切换 |
+| `BH2018-LOCRENASCI-B24-Builder-Main-v<版本>.zip` | [本仓 Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases) | **2018（V2.4）构建主包**：本版本构建界面、服务端、补丁与规则源码；通过底座导入，可与 2017 主包共存切换 |
 | `BH2018-LOCRENASCI-B24-Supplements-v<版本>.zip` | 独立配套补充包（非开源） | **补充资源包**：配套外围图片与 16 段补充 CG，按 `supplements.json` 清单校验加载（格式见 [补充资源说明](assets/README.md)） |
 | `崩坏3·2018 独立版.apk` + `client-videos-24.zip` | 本地构建生成 | **最终成品**：安装 APK 后在启动页导入同次生成的 `client-videos-24.zip` 即可进入游戏 |
 
@@ -118,7 +118,7 @@
 | **1. SEA 2.4 客户端（XAPK）** | 游戏包体、OBB 资源与 ARM32 原生库基底 |
 | **2. 体验版 2.4（APK）** | 非完整 2.4 客户端，仅用于提取中文文本、数据表与构建期合成 `baked24.unity3d` / `DataVersion.unity3d` |
 | **3. 7.x PC Windows 资源目录** | 提供 89 段 CG 视频来源；选择直接包含 `Video/` 的 `StreamingAssets` 目录 |
-| **4. 独立补充资源 ZIP（`BH2018-Supplements`）** | 提供配套图片与 16 段补充 CG，格式与清单要求见 [assets/README.md](assets/README.md) |
+| **4. 独立补充资源 ZIP（`BH2018-LOCRENASCI-B24-Supplements`）** | 提供配套图片与 16 段补充 CG，格式与清单要求见 [assets/README.md](assets/README.md) |
 
 **应用生成与运行**：构建完成后在输出目录得到 `崩坏3·2018 独立版.apk`、`client-videos-24.zip`、`client-resources.json` 与 `build-receipt.json`。安装 APK 后，在启动页导入同次构建的 `client-videos-24.zip`，新建或导入存档即可启动游戏。游戏和 Python 运行时均为 **ARM32**。
 

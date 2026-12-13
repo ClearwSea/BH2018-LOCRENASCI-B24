@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/assets/logo.png" alt="BH2018-LOC-RENASCI Logo" width="164"><br>
-  <h1>BH2018-LOC-RENASCI</h1>
+  <h1>BH2018-LOC-RENASCI-B24</h1>
   <p>面向崩坏BH3_SEA Android V2.4客户端的本地兼容离线运行方案，提供 Python 自写本地服务端、构建期数据合成、客户端原生补丁与配套构建主包。</p>
 
 简体中文 | [English](README_ENG.md)

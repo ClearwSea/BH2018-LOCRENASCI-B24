@@ -40,7 +40,7 @@
   </tr>
     <tr>
       <td align="center"><a href="https://github.com/ClearwSea/BH2016-LOCRENASCI-B10">BH2016-V10</a></td>
-      <td align="center"><a href="https://github.com/ClearwSea/BH2017-LOCRENASCI-B16">BH2017-V16</a><br><a href="https://github.com/ClearwSea/BH2017-LOCRENASCI">BH2017-V19</a></td>
+      <td align="center"><a href="https://github.com/ClearwSea/BH2017-LOCRENASCI-B16">BH2017-V16</a><br><a href="https://github.com/ClearwSea/BH2017-LOCRENASCI-B19">BH2017-V19</a></td>
       <td align="center"><a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24"><b>BH2018-V24</b></a><br><a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B25">BH2018-V25</a></td>
       <td align="center"><a href="https://github.com/ClearwSea/BH2019-LOCRENASCI-B29">BH2019-V29</a><br><a href="https://github.com/ClearwSea/BH2019-LOCRENASCI-B33">BH2019-V33</a></td>
     </tr>
@@ -166,7 +166,7 @@
 ## 🔗 关联项目
 
 - **[BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder)**：通用 Windows 离线打包器底座，支持 2017 与 2018 构建主包共存、导入与切换。
-- **[BH2017-LOCRENASCI](https://github.com/ClearwSea/BH2017-LOCRENASCI)**：面向 Android V1.9（2017）客户端的离线本地化恢复项目。
+- **[BH2017-LOCRENASCI-B19](https://github.com/ClearwSea/BH2017-LOCRENASCI-B19)**：面向 Android V1.9（2017）客户端的离线本地化恢复项目。
 
 ## ❤️ 许可与致谢
 

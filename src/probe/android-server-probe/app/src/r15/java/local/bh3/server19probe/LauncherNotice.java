@@ -11,9 +11,9 @@ import android.widget.Toast;
 
 /** Launcher release link / 启动页公告超链接渲染。 */
 public final class LauncherNotice {
-    static final String LATEST_RELEASE_URL = "https://github.com/ClearwSea/BH2018-LOCRENASCI/releases/latest";
+    static final String LATEST_RELEASE_URL = "https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest";
     static final String VERIFIED_PLATFORMS_URL =
-        "https://github.com/ClearwSea/BH2018-LOCRENASCI#详细参考源码导航与实测列表";
+        "https://github.com/ClearwSea/BH2018-LOCRENASCI-B24#详细参考源码导航与实测列表";
 
     private LauncherNotice() {}
 

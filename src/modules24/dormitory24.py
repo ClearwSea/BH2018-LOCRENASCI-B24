@@ -28,6 +28,53 @@ INITIAL_LAYOUT = {
 }
 # Nine installed facility types in dormitoryhousedata.HouseFacilityList.
 FACILITY_TYPES = (1, 2, 3, 4, 5, 6, 7, 8, 9)
+DORM_UPGRADE_MIN_SECONDS = 5
+DORM_UPGRADE_MAX_SECONDS = 60
+DORM_POWER_RECOVER_INTERVAL = 10
+
+
+def _scaled_upgrade_seconds(raw_seconds):
+    raw = int(raw_seconds)
+    if raw <= 0:
+        return 0
+    return max(DORM_UPGRADE_MIN_SECONDS, min(DORM_UPGRADE_MAX_SECONDS, round(raw / 1910)))
+
+
+def _finish_facility_upgrade(state, ctx):
+    dorm = state.get('dormitory')
+    if not isinstance(dorm, dict):
+        return False
+    upgrade = dorm.get('facility_upgrade')
+    if not upgrade:
+        return False
+    now = business_clock24.timestamp(ctx)
+    if now < int(upgrade['end_time']):
+        return False
+    levels = dict(dorm.get('facility_levels', {}))
+    levels[str(upgrade['type'])] = int(upgrade['target_level'])
+    dorm['facility_levels'] = levels
+    del dorm['facility_upgrade']
+    return True
+
+
+def _recover_dorm_power(dorm, power_limit, now):
+    power = int(dorm.get('power', power_limit))
+    if power >= power_limit:
+        dorm.pop('power_recover_time', None)
+        return power, 0
+    next_t = int(dorm.get('power_recover_time', 0))
+    if next_t <= 0:
+        next_t = now + DORM_POWER_RECOVER_INTERVAL
+    elif now >= next_t:
+        ticks = 1 + (now - next_t) // DORM_POWER_RECOVER_INTERVAL
+        power = min(power_limit, power + ticks)
+        next_t = 0 if power >= power_limit else now + DORM_POWER_RECOVER_INTERVAL
+    dorm['power'] = power
+    if power >= power_limit:
+        dorm.pop('power_recover_time', None)
+        return power, 0
+    dorm['power_recover_time'] = next_t
+    return power, max(1, next_t - now)
 
 
 def _furniture(row):
@@ -142,14 +189,16 @@ def _depot_rows(state, selected=()):
     ]
 
 
-def dorm_data(state, request, catalog=None):
+def dorm_data(state, request, catalog=None, ctx=None):
     selector = request.get('data_type', 0)
     if selector not in (0, 1, 2, 4):
         logging.warning('OPEN unsupported dorm selector %d', selector)
         return {'retcode': 1, 'data_type': selector}
+    if ctx is not None:
+        _finish_facility_upgrade(state, ctx)
     # DormFacility.id feeds FacilityData.WorkingId, so an idle task has 0.
-    levels = state.get('dormitory', {}).get('facility_levels', {})
-    dorm = state.get('dormitory', {})
+    dorm = state.setdefault('dormitory', {})
+    levels = dorm.get('facility_levels', {})
     working = dorm.get('facility_work', {})
     facilities = [encode('DormFacility', {'id': working.get(str(kind), {}).get('id', 0),
                   'type': kind, 'level': levels.get(str(kind), 1),
@@ -158,8 +207,14 @@ def dorm_data(state, request, catalog=None):
     upgrade = dorm.get('facility_upgrade', {})
     power_row = (catalog or {}).get('dormitoryfacilityleveldata', {}).get((7, levels.get('7', 1)), {})
     power_limit = int(power_row.get('EnergyLimitBonus', 30))
+    now = business_clock24.timestamp(ctx)
+    power, left_time = _recover_dorm_power(dorm, power_limit, now)
     energy = encode('DormFacilityData', {
-        'facility_list': facilities, 'power': dorm.get('power', 30), 'base_power_limit': 0, 'power_limit': power_limit,
+        'facility_list': facilities, 'power': power,
+        'power_recover_left_time': left_time, 'power_recover_config_time': DORM_POWER_RECOVER_INTERVAL,
+        'base_power_limit': power_limit, 'power_limit': power_limit,
+        'power_recovery': 360, 'base_power_recovery': 360,
+        'is_can_store_stamina': True,
         **({'level_up_facility_type': upgrade['type'], 'level_up_end_time': upgrade['end_time']} if upgrade else {}),
         'store_stamina': dorm.get('store_stamina', 0),
     })
@@ -213,7 +268,9 @@ def register(registry, helpers):
         query = decode('GetDormDataReq', request)
         if query.get('data_type', 0) in (0, 1):
             _finish_house_upgrade(state, ctx)
-        data = dorm_data(state, query, ctx.get('growth_catalog'))
+        if query.get('data_type', 0) in (0, 1, 2):
+            _finish_facility_upgrade(state, ctx)
+        data = dorm_data(state, query, ctx.get('growth_catalog'), ctx)
         return [(702, encode('GetDormDataRsp', data))]
 
     def house_query(state, request, ctx):
@@ -374,7 +431,7 @@ def register(registry, helpers):
             if not item['num']:
                 candidate['material_list'].remove(item)
         now = business_clock24.timestamp(ctx)
-        end = now + int(row['NeedTime'])
+        end = now + _scaled_upgrade_seconds(int(row['NeedTime']))
         if not 0 < now <= end <= 0xffffffff:
             return [(714, _uint(1, 1))]
         dorm['houses'] = _houses(candidate)
@@ -553,16 +610,20 @@ def register(registry, helpers):
         from modules24.avatar_equip import equipment_snapshot
         candidate = deepcopy(state)
         try:
+            auto_finished = _finish_facility_upgrade(candidate, ctx)
             dorm = candidate.setdefault('dormitory', {})
             levels = dict(dorm.get('facility_levels', {}))
             now = business_clock24.timestamp(ctx)
             if finish:
                 upgrade = dorm.get('facility_upgrade')
-                if not upgrade or now < upgrade['end_time']:
+                if upgrade:
+                    if now < upgrade['end_time']:
+                        raise ValueError('upgrade incomplete')
+                    levels[str(upgrade['type'])] = upgrade['target_level']
+                    dorm['facility_levels'] = levels
+                    del dorm['facility_upgrade']
+                elif not auto_finished:
                     raise ValueError('upgrade incomplete')
-                levels[str(upgrade['type'])] = upgrade['target_level']
-                dorm['facility_levels'] = levels
-                del dorm['facility_upgrade']
             else:
                 fields = _fields(request)
                 kind, target = _scalar(fields, 1), _scalar(fields, 2)
@@ -580,12 +641,12 @@ def register(registry, helpers):
                     material['num'] -= amount
                     if not material['num']:
                         candidate['material_list'].remove(material)
-                end = now + int(row['UpgradeTime'])
+                end = now + _scaled_upgrade_seconds(int(row['UpgradeTime']))
                 if not 0 < now <= end <= 0xffffffff:
                     raise ValueError('invalid upgrade time')
                 dorm['facility_upgrade'] = {'type': kind, 'target_level': target, 'end_time': end}
             response = 726 if finish else 724
-            packets = equipment_snapshot(candidate, b'', {}) + [(702, encode('GetDormDataRsp', dorm_data(candidate, {}, ctx.get('growth_catalog')))), (response, _uint(1, 0))]
+            packets = equipment_snapshot(candidate, b'', {}) + [(702, encode('GetDormDataRsp', dorm_data(candidate, {}, ctx.get('growth_catalog'), ctx))), (response, _uint(1, 0))]
             state.clear()
             state.update(candidate)
             return packets
@@ -600,7 +661,7 @@ def register(registry, helpers):
             fields = _fields(request)
             kind = _scalar(fields, 1)
             # 2.4 FacilityOperationPageContext: type 1 = avatar EXP, type 2 = dorm skill points.
-            if kind not in (1, 2):
+            if kind not in FACILITY_TYPES:
                 raise ValueError('unsupported facility type')
             dorm = state.get('dormitory', {})
             level = dorm.get('facility_levels', {}).get(str(kind), 1)
@@ -618,11 +679,17 @@ def register(registry, helpers):
                     raise ValueError('invalid or busy avatar')
                 if any(item.get('id') == identity for item in work.values()):
                     raise ValueError('avatar already working')
-                power, cost = dorm.get('power', 30), int(config['OperationEnergyCost'])
+                power_row = catalog.get('dormitoryfacilityleveldata', {}).get((7, dorm.get('facility_levels', {}).get('7', 1)), {})
+                power_limit = int(power_row.get('EnergyLimitBonus', 30))
+                power, _ = _recover_dorm_power(state.setdefault('dormitory', {}), power_limit, now)
+                cost = int(config['OperationEnergyCost'])
                 if power < cost or not 0 < now <= 0xffffffff:
                     raise ValueError('insufficient power or invalid time')
                 work[str(kind)] = {'id': identity, 'begin_time': now}
-                state.setdefault('dormitory', {}).update(facility_work=work, power=power - cost)
+                new_power = power - cost
+                state['dormitory'].update(facility_work=work, power=new_power)
+                if new_power < power_limit and not state['dormitory'].get('power_recover_time'):
+                    state['dormitory']['power_recover_time'] = now + DORM_POWER_RECOVER_INTERVAL
             elif operation == 'cancel':
                 if not active:
                     raise ValueError('facility is idle')
@@ -647,13 +714,17 @@ def register(registry, helpers):
                     if level == cap:
                         exp = min(exp, int(levels[level]['exp']))
                     avatar.update(level=level, exp=exp)
-                else:
+                elif kind == 2:
                     reward = int(config['OperationReward'])
                     avatar['dorm_skill_point'] = min(0xffffffff, avatar.get('dorm_skill_point', 0) + reward)
+                else:
+                    reward = int(config.get('OperationReward', 0))
+                    if reward > 0:
+                        business_clock24.credit_scoin(state['main'], reward)
                 del work[str(kind)]
                 state.setdefault('dormitory', {})['facility_work'] = work
                 packets.append((25, _snapshot(state)))
-            packets.append((702, encode('GetDormDataRsp', dorm_data(state, {}, ctx.get('growth_catalog')))))
+            packets.append((702, encode('GetDormDataRsp', dorm_data(state, {}, ctx.get('growth_catalog'), ctx))))
             original.clear()
             original.update(state)
             return packets + [({'start': 728, 'finish': 730, 'cancel': 732}[operation], _uint(1, 0))]

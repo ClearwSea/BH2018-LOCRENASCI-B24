@@ -10,7 +10,7 @@ import time
 import uuid
 
 STAGE_ID = 10998
-PENDING_SECONDS = 300
+PENDING_SECONDS = 86400
 CAPABILITIES = {'model', 'ai', 'reset', 'hp', 'life', 'shield', 'sp'}
 DEFAULT_SETTINGS = dict(model='UlyssesFast', ai=False, hp=100, life='normal', shield='none')
 SETTINGS_FILES = ('battle-lab', 'battle-ack', 'battle-ack.tmp', 'battle-sp', 'battle-sp-ack', 'battle-sp-ack.tmp')
@@ -156,7 +156,7 @@ def command(state, ctx, action, fields=None):
         validators = {
             'model': lambda x: x in ('UlyssesFast', 'RobotAssistant', 'DeadWalker'),
             'ai': lambda x: type(x) is bool,
-            'hp': lambda x: type(x) is int and x in (100, 200, 500, 1000),
+            'hp': lambda x: type(x) is int and x in (100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000),
             'life': lambda x: x in ('normal', 'true'),
             'shield': lambda x: x in ('none', 'normal'),
         }

@@ -11,11 +11,11 @@ final class GmLabTab {
     private static final String[] TITLES = {"模型", "攻击", "血量倍率", "生命", "护盾"};
     private static final String[][] LABELS = {
         {"异能（UL_020）", "机械（RO_020）", "生物（DG_010）"}, {"关闭", "开启"},
-        {"1 倍", "2 倍", "5 倍", "10 倍"},
+        {"1 倍", "2 倍", "5 倍", "10 倍", "20 倍", "50 倍", "100 倍", "200 倍", "500 倍", "1000 倍"},
         {"普通", "无敌"}, {"无盾", "精英护盾"}
     };
     private static final Object[][] VALUES = {
-        {"UlyssesFast", "RobotAssistant", "DeadWalker"}, {false, true}, {100, 200, 500, 1000},
+        {"UlyssesFast", "RobotAssistant", "DeadWalker"}, {false, true}, {100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000},
         {"normal", "true"}, {"none", "normal"}
     };
     private static final int MAX_SYNC_POLLS = 12;

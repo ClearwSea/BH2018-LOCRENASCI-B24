@@ -6,6 +6,11 @@ local allowed = {}
 for _, model in ipairs(models) do
     allowed[model] = true
 end
+local allowed_hp = {
+    [100] = true, [200] = true, [500] = true, [1000] = true,
+    [2000] = true, [5000] = true, [10000] = true, [20000] = true,
+    [50000] = true, [100000] = true,
+}
 local full_sp = 'Level_Avatar_FullSP'
 
 local function read_line(name)
@@ -23,7 +28,7 @@ local function read_settings()
     if not token or #token ~= 32 or not allowed[model] then return end
     revision, hp = tonumber(revision), tonumber(hp)
     if revision < 1 or revision > 2147483647 then return end
-    if hp ~= 100 and hp ~= 200 and hp ~= 500 and hp ~= 1000 then return end
+    if not allowed_hp[hp] then return end
     if life ~= 'normal' and life ~= 'true' then return end
     if shield ~= 'none' and shield ~= 'normal' then return end
     return token, revision, model, ai == '1', hp / 100, life == 'true', shield == 'normal'
@@ -65,8 +70,14 @@ end
 
 level = {}
 
+local function is_target_dead(target)
+    local ok, alive = pcall(function() return LevelDesign:IsMonsterAlive(target) end)
+    return ok and not alive
+end
+
 function level.practice()
     local session, applied, applied_sp
+    local current_target, cur_model, cur_attacks, cur_hp, cur_invincible, cur_shield
     while true do
         local token, revision, model, attacks, hp, invincible, shield = read_settings()
         if token and (not session or token == session and revision > applied) then
@@ -75,13 +86,22 @@ function level.practice()
                 reset_monster_name_table()
                 coroutine.yield {'LDEvtWaitForSeconds', 0.1}
             end
-            local target = spawn_target(model, attacks, hp, invincible, shield)
+            current_target = spawn_target(model, attacks, hp, invincible, shield)
             coroutine.yield {'LDEvtWaitForSeconds', 0.1}
             if not attacks then
-                LevelDesign:DisableMonsterRootMotionAndAI(target)
+                LevelDesign:DisableMonsterRootMotionAndAI(current_target)
             end
             acknowledge('battle-ack', token, revision)
             session, applied = token, revision
+            cur_model, cur_attacks, cur_hp, cur_invincible, cur_shield = model, attacks, hp, invincible, shield
+        elseif session and current_target and is_target_dead(current_target) then
+            coroutine.yield {'LDEvtWaitForSeconds', 0.8}
+            reset_monster_name_table()
+            current_target = spawn_target(cur_model, cur_attacks, cur_hp, cur_invincible, cur_shield)
+            coroutine.yield {'LDEvtWaitForSeconds', 0.1}
+            if not cur_attacks then
+                LevelDesign:DisableMonsterRootMotionAndAI(current_target)
+            end
         end
         if session and token == session then
             local sp_token, sp_revision = (read_line('battle-sp') or ''):match('^(%x+) (%d+)$')

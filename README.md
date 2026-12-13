@@ -8,19 +8,19 @@
   <p>
     <img src="https://img.shields.io/badge/platform-Android%20ARM32-007ec6" alt="Platform">
     <img src="https://img.shields.io/badge/runtime-Python-3776ab" alt="Runtime">
-    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI/releases"><img src="https://img.shields.io/github/v/release/ClearwSea/BH2018-LOCRENASCI" alt="Latest Release"></a>
-    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI/releases"><img src="https://img.shields.io/github/downloads/ClearwSea/BH2018-LOCRENASCI/total" alt="Total Downloads"></a>
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/ClearwSea/BH2018-LOCRENASCI" alt="License"></a>
+    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases"><img src="https://img.shields.io/github/v/release/ClearwSea/BH2018-LOCRENASCI-B24" alt="Latest Release"></a>
+    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases"><img src="https://img.shields.io/github/downloads/ClearwSea/BH2018-LOCRENASCI-B24/total" alt="Total Downloads"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/ClearwSea/BH2018-LOCRENASCI-B24" alt="License"></a>
   </p>
 
   <p>
-    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI/releases">📥 下载构建主包</a> ·
+    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases">📥 下载构建主包</a> ·
     <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases">🧱 下载通用底座</a> ·
     <a href="#-选择使用方式">🚀 快速上手</a> ·
     <a href="#-windows-构建器首次使用与更新">🛠️ 构建说明</a> ·
     <a href="#-详细参考源码导航与实测列表">📖 文档与源码</a> ·
     <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.md">🤖 Agent 协作</a> ·
-    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI">⭐ 点亮小星星</a>
+    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24">⭐ 点亮小星星</a>
   </p>
 
   <table>
@@ -38,12 +38,12 @@
     <th align="center">2018</th>
     <th align="center">2019</th>
   </tr>
-  <tr>
-    <td align="center"><a href="https://github.com/ClearwSea/BH2016-LOCRENASCI">BH2016-LOCRENASCI</a></td>
-    <td align="center"><a href="https://github.com/ClearwSea/BH2017-LOCRENASCI">BH2017-LOCRENASCI</a></td>
-    <td align="center"><a href="https://github.com/ClearwSea/BH2018-LOCRENASCI"><b>BH2018-LOCRENASCI</b></a></td>
-    <td align="center"><a href="https://github.com/ClearwSea/BH2019-LOCRENASCI">BH2019-LOCRENASCI</a></td>
-  </tr>
+    <tr>
+      <td align="center"><a href="https://github.com/ClearwSea/BH2016-LOCRENASCI-B10">BH2016-V10</a></td>
+      <td align="center"><a href="https://github.com/ClearwSea/BH2017-LOCRENASCI-B16">BH2017-V16</a><br><a href="https://github.com/ClearwSea/BH2017-LOCRENASCI">BH2017-V19</a></td>
+      <td align="center"><a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24"><b>BH2018-V24</b></a><br><a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B25">BH2018-V25</a></td>
+      <td align="center"><a href="https://github.com/ClearwSea/BH2019-LOCRENASCI-B29">BH2019-V29</a><br><a href="https://github.com/ClearwSea/BH2019-LOCRENASCI-B33">BH2019-V33</a></td>
+    </tr>
 </table>
 </div>
 
@@ -53,7 +53,7 @@
 
 **BH2018-LOCRENASCI** 是面向 Android 2.4（2018 年版本）的本地离线运行与兼容适配源码项目。仓库提供本项目自行用 **Python 编写的本地服务端**、构建期客户端数据合成与汉化适配、ARM32 客户端原生补丁、外置视频转换脚本以及 Android 宿主启动组件。
 
-本项目采用 **总仓底座 + 版本构建主包** 分离架构：通用 Windows 离线打包器底座位于 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder)，本仓库提供 2018（V2.4）版本的构建主包与全部自有源码，可从 [Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI/releases) 下载主包 ZIP 后直接导入底座使用。版本变更见 [更新日志](CHANGELOG.md)。
+本项目采用 **总仓底座 + 版本构建主包** 分离架构：通用 Windows 离线打包器底座位于 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder)，本仓库提供 2018（V2.4）版本的构建主包与全部自有源码，可从 [Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases) 下载主包 ZIP 后直接导入底座使用。版本变更见 [更新日志](CHANGELOG.md)。
 
 > [!NOTE]
 > - **AI / LLM / Agent 入口**：如果你是 AI/LLM/Agent，请先阅读总仓的 [Agent 使用说明：构建与游玩（通用版）](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.md)（[English](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.en.md)），先与用户确认目标版本与已有材料。
@@ -91,7 +91,7 @@
 
 | 方式 | 从哪里开始 |
 | --- | --- |
-| **使用 Windows 图形构建器（推荐）** | 从 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases) 下载通用底座，再从本仓 [Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI/releases) 下载 `bh3-2018` 构建主包导入构建 |
+| **使用 Windows 图形构建器（推荐）** | 从 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases) 下载通用底座，再从本仓 [Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases) 下载 `bh3-2018` 构建主包导入构建 |
 | **使用命令行构建** | 在底座 Python 环境下执行 `python -m packager24 --sea-xapk ... --donor-apk ... --resources7x ... --supplements ... --tools-dir ... --output-dir ...` |
 | **自行阅读、修改与扩展源码** | 浏览 `src/modules24/`、`src/packager24/` 与 `src/probe/`，运行 `python -m unittest discover -s tests -v`（离线反汇编相关扩展自测需安装 `capstone`） |
 
@@ -102,11 +102,11 @@
 | 文件 | 来源 | 用途与更新方式 |
 | --- | --- | --- |
 | `BH-LOCRENASCI-Builder-Base-Windows-x64.zip` | [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases) | **通用底座**：宿主入口、Python、Android SDK/JDK、FFmpeg/Zig 等离线工具链；仅在工具链变更时更新 |
-| `bh3-2018-Builder-Main-v<版本>.zip` | [本仓 Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI/releases) | **2018 构建主包**：本版本构建界面、服务端、补丁与规则源码；通过底座导入，可与 2017 主包共存切换 |
-| `BH2018-Supplements-v<版本>.zip` | 独立配套补充包（非开源） | **补充资源包**：配套外围图片与 16 段补充 CG，按 `supplements.json` 清单校验加载（格式见 [补充资源说明](assets/README.md)） |
+| `BH2018-LOCRENASCI-B24-Builder-Main-v<版本>.zip` | [本仓 Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases) | **2018 构建主包**：本版本构建界面、服务端、补丁与规则源码；通过底座导入，可与 2017 主包共存切换 |
+| `BH2018-LOCRENASCI-B24-Supplements-v<版本>.zip` | 独立配套补充包（非开源） | **补充资源包**：配套外围图片与 16 段补充 CG，按 `supplements.json` 清单校验加载（格式见 [补充资源说明](assets/README.md)） |
 | `崩坏3·2018 独立版.apk` + `client-videos-24.zip` | 本地构建生成 | **最终成品**：安装 APK 后在启动页导入同次生成的 `client-videos-24.zip` 即可进入游戏 |
 
-- **首次使用**：将通用底座解压到较短路径（如 `C:\BH3Builder`）→ 运行 `构建器.exe` → 点击「导入构建主包」选择 `BH2018-LOCRENASCI-Builder-Main-v0.1.1.zip` → 点击「打开构建界面」→ 选择下方 4 项输入并开始构建。
+- **首次使用**：将通用底座解压到较短路径（如 `C:\BH3Builder`）→ 运行 `构建器.exe` → 点击「导入构建主包」选择 `BH2018-LOCRENASCI-B24-Builder-Main-v0.1.2.zip` → 点击「打开构建界面」→ 选择下方 4 项输入并开始构建。
 - **后续更新与回退**：保留同一底座，直接导入新版主包 ZIP；底座会自动校验文件完整性与工具链兼容性，并支持一键切回上一版本或切换至 2017 主包。
 
 ## 📦 准备材料与生成运行

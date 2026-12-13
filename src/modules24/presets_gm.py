@@ -459,7 +459,7 @@ def build_standard_preset(account, catalog, kind):
     base['main'].update(nickname='本地测试舰长', self_desc='', assistant_avatar_id=101,
                         level=1, exp=0, stamina=int(levels[1]['stamina']),
                         scoin=0, hcoin=0, pay_hcoin=0, free_hcoin=0, mcoin=0,
-                        friends_point=0, skill_point=0, skill_point_limit=SKILL_POINT_LIMIT,
+                        friends_point=0, skill_point=SKILL_POINT_LIMIT, skill_point_limit=SKILL_POINT_LIMIT,
                         equipment_size_limit=500)
     base['is_first_login'] = kind == 'starter_first_login'
     base['avatar_list'] = [dict(avatar_id=101, star=int(avatars[101]['unlockStar']), level=1,

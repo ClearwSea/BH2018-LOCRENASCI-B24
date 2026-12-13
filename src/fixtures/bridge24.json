@@ -9,7 +9,7 @@
     "nickname":"Local fixture","level":80,"exp":0,"scoin":1000000,"hcoin":10000,
     "pay_hcoin":0,"free_hcoin":10000,"mcoin":0,"friends_point":0,"stamina":160,
     "stamina_recover_left_time":0,"stamina_recover_config_time":360,
-    "skill_point":0,"skill_point_limit":50,"skill_point_recover_left_time":0,"skill_point_recover_config_time":360,
+    "skill_point":50,"skill_point_limit":50,"skill_point_recover_left_time":0,"skill_point_recover_config_time":360,
     "assistant_avatar_id":101,"equipment_size_limit":2080,"self_desc":"","on_medal_id":0,"use_frame_id":0
   },
   "card":{"avatar_id_list":[101,0,0],"medal_id_list":[0,0,0]},

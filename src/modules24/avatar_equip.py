@@ -281,10 +281,11 @@ def refine_stigmata(state, raw, ctx):
     try:
         item = next(x for x in preview['stigmata_list'] if x['unique_id'] == uid)
         meta = catalog['stigmatadata'][item['id']]
-        if int(meta['canRefine']) != 1 or not item.get('is_affix_identify', True): raise ValueError('not refinable')
+        if int(meta['canRefine']) != 1: raise ValueError('not refinable')
         sidecar = preview.setdefault('stigmata_affixes', {})
         affix = sidecar.setdefault(str(uid), {'slot_num': item.get('slot_num', 0), 'rune_list': [], 'wait_select_rune_list': [], 'refine_value': 0})
         slot = affix['slot_num']
+        if not item.get('is_affix_identify', True) and slot != 0: raise ValueError('not refinable')
         if slot not in (0,1,2) or affix['wait_select_rune_list'] or kind == 2 and slot == 2: raise ValueError('invalid refine state')
         tree = catalog['affixtreenode'][int(meta['affixTreeId'])]
         field = 'refineCost_0to1' if slot == 0 else ('refineCost_1to2' if kind == 2 else 'refineCost_' + str(slot))
@@ -307,6 +308,7 @@ def refine_stigmata(state, raw, ctx):
         runes = _draw_affixes(catalog, tree, count)
         for mid,amount in expected.items(): stacks[mid]['num'] -= amount
         if not slot:
+            item['is_affix_identify'] = True
             affix.update(slot_num=1, rune_list=runes)
         else:
             affix['wait_select_rune_list'] = runes
@@ -322,13 +324,14 @@ def refine_stigmata(state, raw, ctx):
 
 def select_stigmata_rune(state, raw, ctx):
     from copy import deepcopy
-    values = _request_scalars(raw); uid = values.get(1, 0); select = values.get(2)
+    values = _request_scalars(raw); uid = values.get(1, 0); select = values.get(2, 0)
     if select not in (0,1): return [(196, b'\x08\x01')]
     preview = deepcopy(state)
     affix = preview.get('stigmata_affixes', {}).get(str(uid))
     if not affix or not affix.get('wait_select_rune_list'): return [(196, b'\x08\x03')]
     if select: affix['rune_list'] = affix['wait_select_rune_list']
-    affix['slot_num'] = len(affix['rune_list']); affix['wait_select_rune_list'] = []
+    affix['slot_num'] = max(int(affix.get('slot_num', 0)), len(affix['rune_list']))
+    affix['wait_select_rune_list'] = []
     packets = equipment_snapshot(preview, b'', {}) + [(196, b'\x08\x00')]
     state.clear(); state.update(preview)
     return packets

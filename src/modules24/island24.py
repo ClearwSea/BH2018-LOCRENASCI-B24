@@ -137,7 +137,7 @@ def ensure_cabin_list(state):
     player_level = int(main.get("level", 1))
     cabins = state.setdefault("cabin_list", [])
     by_type = {int(c.get("type", 0)): c for c in cabins if isinstance(c, dict)}
-    all_zero = all(int(c.get("level", 0)) == 0 for c in cabins) if cabins else True
+    all_starter = all(int(c.get("level", 0)) <= 1 for c in cabins) if cabins else True
     changed = False
     for ctype in range(1, 11):
         row = by_type.get(ctype)
@@ -154,7 +154,7 @@ def ensure_cabin_list(state):
             by_type[ctype] = row
             changed = True
         else:
-            if all_zero and player_level >= 23 and int(row.get("level", 0)) == 0:
+            if all_starter and player_level >= 23 and int(row.get("level", 0)) <= 1:
                 row["level"] = default_lvl
                 row["extend_grade"] = max(int(row.get("extend_grade", 1)), default_grade)
                 changed = True
@@ -424,13 +424,20 @@ def _handle_level_up_cabin(state, req_bytes, ctx):
     target = next((c for c in cabins if int(c["type"]) == ctype), None)
     if target is None:
         return [(159, proto24.encode("LevelUpCabinRsp", {"retcode": 1}))]
-    # Complete level up immediately for smooth offline play.
-    target["level"] = int(target.get("level", 0)) + 1
+    # Complete level up immediately within valid 2.4 cabin cap and keep extend_grade unlocked.
+    max_lvl = 20 if ctype in (1, 3, 5) else 16
+    cur_lvl = int(target.get("level", 0))
+    if cur_lvl >= max_lvl:
+        return [(159, proto24.encode("LevelUpCabinRsp", {"retcode": 1}))]
+    new_lvl = cur_lvl + 1
+    target["level"] = new_lvl
     target["level_up_end_time"] = 0
+    needed_grade = min(4, 1 + new_lvl // 5)
+    if int(target.get("extend_grade", 1)) < needed_grade:
+        target["extend_grade"] = needed_grade
     return [
         (159, proto24.encode("LevelUpCabinRsp", {"retcode": 0})),
         _island_push(state, ctx),
-        _main_push(state),
     ]
 
 

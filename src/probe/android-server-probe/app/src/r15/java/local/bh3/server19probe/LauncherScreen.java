@@ -48,7 +48,7 @@ import java.util.Locale;
 
 /** Native launcher presentation. All actions and progress come from IntegratedActivity. */
 final class LauncherScreen {
-    static final String VERSION = "V0.1.1";
+    static final String VERSION = "B24-V0.1.2";
     interface Actions {
         void selectResource();
         void selectSave();
@@ -183,7 +183,7 @@ final class LauncherScreen {
         SpannableString highlighted=new SpannableString(subtitle);int version=subtitle.indexOf(VERSION);highlighted.setSpan(new ForegroundColorSpan(0xffb9dcf1),version,subtitle.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);highlighted.setSpan(new StyleSpan(Typeface.BOLD),version,subtitle.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);sub.setText(highlighted);add(h,sub,compact?1:3);
         if(compact){View divider=new View(activity);divider.setBackgroundColor(line);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,d(1));p.topMargin=d(6);h.addView(divider,p);}
         LinearLayout bottom=row();bottom.addView(text("由 GitHub/ClearwSea 适配",compact?9:10,muted,false),new LinearLayout.LayoutParams(0,-2,1));
-        TextView update=text("检查更新 ↗",compact?9:12,white,true);update.setPadding(d(6),d(compact?4:9),0,d(compact?4:9));update.setOnClickListener(v->openUrl("https://github.com/ClearwSea/BH2018-LOCRENASCI/releases/latest"));bottom.addView(update);add(h,bottom,compact?0:12);shadow(h);return h;
+        TextView update=text("检查更新 ↗",compact?9:12,white,true);update.setPadding(d(6),d(compact?4:9),0,d(compact?4:9));update.setOnClickListener(v->openUrl("https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest"));bottom.addView(update);add(h,bottom,compact?0:12);shadow(h);return h;
     }
     private LinearLayout notice(boolean compact){
         LinearLayout p=panel(0xff24221f);p.setPadding(d(compact?12:16),d(compact?8:12),d(compact?12:16),d(compact?8:12));

@@ -431,7 +431,7 @@ def response(name, request, account=None, ctx=None):
         return {"retcode": 0, "world_map_list": []}
     if name == "GetDormData":
         from modules24.dormitory24 import dorm_data
-        return dorm_data(state, request)
+        return dorm_data(state, request, (ctx or {}).get("growth_catalog"), ctx)
     if name == "GetHasGotFurnitureIdList":
         from modules24.dormitory24 import furniture_history
         return furniture_history(state)
@@ -534,7 +534,22 @@ def response(name, request, account=None, ctx=None):
                                                          "first_drop_item_data_list": rewards}))
         return {"retcode": 0, "stage_drop_list": stages}
     if name == "GetMainData":
-        return {"retcode": 0, **state["main"], "is_all": True}
+        main = dict(state["main"])
+        sp_limit = int(main.get("skill_point_limit", 50))
+        if int(main.get("skill_point", 0)) < sp_limit and int(main.get("skill_point_recover_left_time", 0)) == 0:
+            main["skill_point"] = sp_limit
+            state["main"]["skill_point"] = sp_limit
+        types = request.get("type_list") or []
+        if types and 0 not in types and set(types) <= {10}:
+            return {
+                "retcode": 0,
+                "skill_point": main.get("skill_point", sp_limit),
+                "skill_point_recover_left_time": main.get("skill_point_recover_left_time", 0),
+                "skill_point_recover_config_time": main.get("skill_point_recover_config_time", 360),
+                "skill_point_limit": sp_limit,
+                "is_all": False,
+            }
+        return {"retcode": 0, **main, "is_all": True}
     if name == "GetPlayerCard":
         from modules24.economy_gacha import _u, _bytes
         messages = ('版本基于崩坏3 V2.4 东南亚服版本', '由Hssssssssi逆向适配', '禁止倒卖！版权归米哈游所有')
@@ -575,6 +590,9 @@ def response(name, request, account=None, ctx=None):
             if message == "Avatar":
                 from modules24.avatar_equip import project_avatar
                 rows = (project_avatar(state, row) for row in rows)
+            elif message == "Stigmata":
+                from modules24.avatar_equip import project_stigmata
+                rows = (project_stigmata(state, row) for row in rows)
             result[field] = [encode(message, row) for row in rows
                              if result["is_all"] or row[key] in ids]
     else:

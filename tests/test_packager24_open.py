@@ -102,7 +102,7 @@ class OpenPackager24Tests(unittest.TestCase):
         )
         after = int(time.time())
         raw_items = rsp["bulletin_list"]
-        self.assertEqual(len(raw_items), 8)
+        self.assertEqual(len(raw_items), 10)
         parsed = []
         for raw in raw_items:
             row = {}
@@ -111,14 +111,17 @@ class OpenPackager24Tests(unittest.TestCase):
                 row[name] = val.decode("utf-8") if wire == 2 else val
             parsed.append(row)
         tab0 = [r for r in parsed if r.get("type") == 0]
-        self.assertEqual(len(tab0), 3)
+        self.assertEqual(len(tab0), 4)
         guide = next(r for r in tab0 if r["title_button"] == "V2.4离线版说明")
-        update = next(r for r in tab0 if r["title_button"] == "更新公告V0.1.1")
+        update = next(r for r in tab0 if r["title_button"] == "更新公告V0.1.2")
+        update_v011 = next(r for r in tab0 if r["title_button"] == "更新公告V0.1.1")
         self.assertGreater(guide["weight"], update["weight"])
+        self.assertGreater(update["weight"], update_v011["weight"])
         self.assertIn("详见左侧更新公告", guide["content"])
-        self.assertIn("当前版本为V0.1.1", update["content"])
-        self.assertIn("一键离线登录", update["content"])
-        self.assertIn("arm64-v8a", update["content"])
+        self.assertIn("当前版本为B24-V0.1.2", update["content"])
+        self.assertIn("该公告面向V0.1.1", update_v011["content"])
+        self.assertIn("虚拟训练场", update["content"])
+        self.assertIn("圣痕词缀洗炼异常", update["content"])
         self.assertEqual(guide["banner_path"], "/local/announcement.png")
         self.assertEqual(update["banner_path"], "/local/update.png")
         for row in tab0:
@@ -128,8 +131,8 @@ class OpenPackager24Tests(unittest.TestCase):
         # 3. LauncherNotice.java links point to BH2018-LOCRENASCI
         ln = (repo / "src" / "probe" / "android-server-probe" / "app" / "src" / "r15" / "java" / "local" / "bh3" / "server19probe" / "LauncherNotice.java").read_text(encoding="utf-8")
         self.assertNotIn("BH2017-LOCRENASCI", ln)
-        self.assertIn("https://github.com/ClearwSea/BH2018-LOCRENASCI/releases/latest", ln)
-        self.assertIn("https://github.com/ClearwSea/BH2018-LOCRENASCI#", ln)
+        self.assertIn("https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest", ln)
+        self.assertIn("https://github.com/ClearwSea/BH2018-LOCRENASCI-B24#", ln)
 
         # 4. SupplementsBundle blocks unmanifested files
         from packager24.supplements import REQUIRED_STATIC, SUPPLY_THEMES, SUPPORTED_KIND

@@ -35,7 +35,7 @@ UPDATE_CONTENT_V010 = (
 )
 
 UPDATE_CONTENT_V011 = (
-    '<color=#FF4040FF>当前版本为V0.1.1</color>。此版本由独立打包器进行构建，并未同整包进行完善验收，遇见BUG是正常情况，请提交issue反馈\n'
+    '<color=#FF4040FF>该公告面向V0.1.1</color>。此版本由独立打包器进行构建，并未同整包进行完善验收，遇见BUG是正常情况，请提交issue反馈\n'
     '\n'
     '<color=#00C3FFFF>本次修复与改进</color>\n'
     '1.\u00a0<color=#FF4040FF>优化</color> <b>登录入口</b>，补齐东南亚服登录界面缺失的中文按钮词条，并将全部三个登录按钮统一为一键离线登录，避免误触第三方登录回调或切换账号报错。\n'
@@ -43,6 +43,27 @@ UPDATE_CONTENT_V011 = (
     '\n'
     '<color=#00C3FFFF>更新提示</color>\n'
     '请导入新版构建主包并沿用 V0.1.0 配套补充资源包重新构建 APK；覆盖安装前，请先在启动页导出当前存档并妥善保管。\n'
+    '\n'
+    '<color=#00C3FFFF>问题反馈</color>\n'
+    '如遇异常，请提交issue，并尽可能提供游戏包版本、手机型号、操作步骤、使用角色及报错截图；涉及存档的问题，请同时保留并上传出错时的存档，方便复现与排查，感谢。\n'
+    '\n'
+    '——来自 <color=#00C3FFFF>GITHUB/ClearwSea</color>\n'
+    '鸣谢 Hssssssssi，以及各位AI。'
+)
+
+UPDATE_CONTENT_V012 = (
+    '<color=#FF4040FF>当前版本为B24-V0.1.2</color>。此版本由独立打包器进行构建，并未同整包进行完善验收，遇见BUG是正常情况，请提交issue反馈\n'
+    '\n'
+    '<color=#00C3FFFF>本次修复与改进</color>\n'
+    '1.\u00a0<color=#FF4040FF>修复</color> <b>家园基地与宿舍升级异常</b>，解决基地设施满级仍显示未解锁及宿舍设备前置等级校验异常问题，优化了宿舍升级体验。\n'
+    '2.\u00a0<color=#FF4040FF>修复</color> <b>无尽深渊卡层问题</b>，修复通关一层后无法继续挑战的异常，优化了部分深渊挑战游玩体验。\n'
+    '3.\u00a0<color=#FF4040FF>修复</color> <b>圣痕词缀洗炼异常</b>，解决开槽、放弃新词缀及二次洗炼时词条无法正常上槽或槽位状态异常的问题。\n'
+    '4.\u00a0<color=#FF4040FF>修复</color> <b>装备界面异常问题</b>，消除停留装备界面时的多余轮询与界面抖动。\n'
+    '5.\u00a0<color=#FF4040FF>升级</color> <b>虚拟训练场</b>，修复短时等待超时后的关卡失效，新增 1~1000 倍多档木桩血量倍率，并支持击杀后自动复活。\n'
+    '6.\u00a0<color=#FF4040FF>更新</color> <b>视觉与版本标识</b>，替换新版 APK 图标与舰桥轮播图，启动页版本号统一加入 B24 前缀。\n'
+    '\n'
+    '<color=#00C3FFFF>更新提示</color>\n'
+    '本次更新包含新版 APK 图标与舰桥轮播图，请导入新版构建主包并配合新版补充资源包（Supplements v0.1.2）重新构建 APK；覆盖安装前，请先在启动页导出当前存档并妥善保管。\n'
     '\n'
     '<color=#00C3FFFF>问题反馈</color>\n'
     '如遇异常，请提交issue，并尽可能提供游戏包版本、手机型号、操作步骤、使用角色及报错截图；涉及存档的问题，请同时保留并上传出错时的存档，方便复现与排查，感谢。\n'
@@ -83,6 +104,7 @@ def response(values, image_paths=None):
     # Keep V2.4 offline guide (weight=1000) permanently above update notices (weight=100);
     # the native client elevates unread notices above read ones automatically.
     rows = [row(201801 + kind, kind, 1000, 'V2.4离线版说明', CONTENT, 'announcement', now) for kind in (0, 1)]
+    rows += [row(201831 + kind, kind, 102, '更新公告V0.1.2', UPDATE_CONTENT_V012, 'update', now) for kind in (0, 1)]
     rows += [row(201821 + kind, kind, 101, '更新公告V0.1.1', UPDATE_CONTENT_V011, 'update', now) for kind in (0, 1)]
     rows += [row(201811 + kind, kind, 100, '更新公告V0.1.0', UPDATE_CONTENT_V010, 'update', now) for kind in (0, 1)]
     rows += [row(1, 2, 100, '2018', '崩坏3 · 2018', 'bridge1', now),

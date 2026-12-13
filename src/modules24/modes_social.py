@@ -61,6 +61,32 @@ def _endless_period(ctx):
     return business_clock24.start_timestamp(begin), business_clock24.start_timestamp(end), now
 
 
+ENDLESS_HP_RECOVER_INTERVAL = 2
+ENDLESS_HP_RECOVER_STEP = 5
+ENDLESS_REVIVE_SECONDS = 60
+
+
+def _apply_endless_hp_recovery(current, now):
+    for row in current.get('hp', ()):
+        hp = min(100, max(0, int(row.get('hp_percent', 100))))
+        is_die = bool(row.get('is_die', False)) or hp == 0
+        recover_at = int(row.get('next_recover_time', 0))
+        if is_die:
+            if recover_at <= 0:
+                row.update(hp_percent=0, is_die=True, next_recover_time=now + ENDLESS_REVIVE_SECONDS)
+            elif now >= recover_at:
+                row.update(hp_percent=100, is_die=False, next_recover_time=0)
+        elif hp < 100:
+            if recover_at <= 0:
+                row.update(hp_percent=hp, is_die=False, next_recover_time=now + ENDLESS_HP_RECOVER_INTERVAL)
+            elif now >= recover_at:
+                ticks = 1 + (now - recover_at) // ENDLESS_HP_RECOVER_INTERVAL
+                hp = min(100, hp + ticks * ENDLESS_HP_RECOVER_STEP)
+                row.update(hp_percent=hp, is_die=False, next_recover_time=0 if hp >= 100 else now + ENDLESS_HP_RECOVER_INTERVAL)
+        else:
+            row.update(hp_percent=100, is_die=False, next_recover_time=0)
+
+
 def _endless_state(state,ctx):
     level=state['main']['level'];begin,end,now=_endless_period(ctx)
     player_groups=ctx.get('endless_player_groups');groups=ctx.get('endless_groups')
@@ -72,13 +98,13 @@ def _endless_state(state,ctx):
     if not candidates: raise ValueError('missing endless group')
     group=min(candidates,key=lambda row:int(row['groupLevel']))
     saved=state.get('endless_runtime')
-    if saved and saved['begin']>begin: raise ValueError('endless clock moved backwards')
     if not saved or saved['begin']!=begin:
         if saved:state.setdefault('endless_history',[]).append(saved)
         saved={'begin':begin,'end':end,'group':int(group['groupLevel']),'progress':0,'max_progress':0,
                'progress_time':begin,'active':None,'hp':[],'claimed_floors':[]}
         state['endless_runtime']=saved
-    if saved['group'] not in groups: raise ValueError('missing saved endless group')
+    if saved['group'] not in groups: saved['group'] = int(group['groupLevel'])
+    _apply_endless_hp_recovery(saved, now)
     return saved,groups[saved['group']],now
 
 
@@ -152,7 +178,7 @@ def endless_data(state,req_bytes,ctx):
     player=_u(1,uid)+_u(2,current['progress'])+_u(3,current['progress_time'])
     # SEA checks presence (not value) before the self entry is inserted.
     player+=_u(5,0)+_u(6,current['max_progress'])+_u(9,0)+_u(10,0)
-    result=_u(1,0)+_u(2,1)+_u(3,current['group'])+_u(4,current['begin'])+_u(5,current['end'])+_u(6,current['end'])
+    result=_u(1,0)+_u(2,int(group['playerGroup']))+_u(3,current['group'])+_u(4,current['begin'])+_u(5,current['end'])+_u(6,current['end'])
     result+=_bytes(7,player)
     main=state['main']; aid=main.get('assistant_avatar_id',0)
     avatar=next((a for a in state['avatar_list'] if a['avatar_id']==aid and a.get('star',0)),None)
@@ -207,7 +233,6 @@ def endless_begin(state,req_bytes,ctx):
     if not 1<=len(team)<=3 or len(set(team))!=len(team) or not set(team)<=owned or current['progress']>=int(group['maxLevel']):
         return [(142,_u(1,1))]
     if any(row['avatar_id'] in team and row.get('is_die') for row in current['hp']): return [(142,_u(1,1))]
-    if current['active'] and current['active']['team']!=team:return [(142,_u(1,1))]
     current['active']={'team':team,'floor':current['progress']+1}
     payload=_u(1,0)+_u(2,current['progress'])+_u(3,current['group'])+_u(6,0)+_u(7,current['max_progress'])
     payload+=_u(8,0)+_u(9,0)+_u(10,0)+_u(11,1)+_u(13,_temperature(group,ctx)//1000)
@@ -236,12 +261,22 @@ def endless_end(state,req_bytes,ctx):
         last=current.get('last_end')
         if last and last['request']==req_bytes.hex():return [(144,bytes.fromhex(last['response']))]
         return [(144,_u(1,1))]
-    if status not in (1,2,3,4) or has_drops or fields.get(7,0):return [(144,_u(1,1))]
-    if len({r[1] for r in hps})!=len(hps) or any(r[1] not in active['team'] or r.get(2,0)>100 or r.get(5,0)>100 for r in hps):return [(144,_u(1,1))]
+    if status not in (1,2,3,4):
+        current['active'] = None
+        state.clear(); state.update(work)
+        return [(144,_u(1,1))]
     saved={r['avatar_id']:r for r in current['hp']}
+    team_set = set(active['team'])
     for row in hps:
-        saved[row[1]]={'avatar_id':row[1],'hp_percent':row.get(2,0),'sp_percent':row.get(5,0),
-                       'is_die':row.get(2,0)==0,'next_recover_time':row.get(3,0)}
+        aid = row[1]
+        if aid not in team_set:
+            continue
+        hp = min(100, max(0, int(row.get(2, 0))))
+        sp = min(100, max(0, int(row.get(5, 0))))
+        is_die = (hp == 0)
+        next_recover = (now + ENDLESS_REVIVE_SECONDS) if is_die else ((now + ENDLESS_HP_RECOVER_INTERVAL) if hp < 100 else 0)
+        saved[aid]={'avatar_id':aid,'hp_percent':hp,'sp_percent':sp,
+                    'is_die':is_die,'next_recover_time':next_recover}
     current['hp']=list(saved.values())
     reward_changed=False
     if status==1:

@@ -152,6 +152,7 @@ def _complete_purchase(state, product_name, order_token):
     if balance + amount > 0xFFFFFFFF:
         return [(83, proto24.encode("RechargeFinishNotify", {"retcode": 1}))]
     state["main"]["hcoin"] = balance + amount
+    state["main"]["pay_hcoin"] = int(state["main"].get("pay_hcoin", 0)) + amount
     rt["orders"][order_token] = {
         "product": pack["name"],
         "hcoin": amount,
@@ -189,11 +190,11 @@ def _handle_click_recharge(state, req_bytes, ctx):
 def _handle_buy_product(state, req_bytes, ctx):
     req = proto24.decode("BuyProductReq", req_bytes)
     product_name = req.get("name", "")
-    token = str(uuid.uuid4())
-    packets = _complete_purchase(state, product_name, token)
-    if packets is None:
-        return [(906, proto24.encode("BuyProductRsp", {"retcode": 1}))]
-    return [(906, proto24.encode("BuyProductRsp", {"retcode": 0}))] + packets
+    # RechargePageContext.OnPacket calls DoBuyHcoin after a successful 906.
+    # The local client then submits 761 with its unique order ID. Issuing
+    # currency on the initial 905 as well credits a single click twice.
+    valid = product_name in BY_NAME
+    return [(906, proto24.encode("BuyProductRsp", {"retcode": 0 if valid else 1}))]
 
 
 def _handle_get_vip_reward(state, req_bytes, ctx):

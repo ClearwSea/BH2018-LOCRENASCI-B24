@@ -45,7 +45,6 @@ def ensure_local_keystore(keys_dir: Path, java_home: Path, alias: str = "bh2018-
         ],
         check=True,
         capture_output=True,
-        text=True,
     )
     meta_path.write_text(
         json.dumps({"alias": alias, "password": password}, indent=2) + "\n",
@@ -95,8 +94,7 @@ def zipalign_and_sign(unsigned_apk: Path, temp_dir: Path, final_apk: Path, andro
         [str(java), "-jar", str(apksigner), "verify", "--min-sdk-version", "23", "--verbose", str(final_apk)],
         check=True,
         capture_output=True,
-        text=True,
-    ).stdout
+    ).stdout.decode("utf-8", errors="replace")
     for scheme in (1, 2, 3):
         if f"Verified using v{scheme} scheme" not in ver or f": true" not in ver.split(f"Verified using v{scheme} scheme", 1)[1].splitlines()[0]:
             raise ValueError(f"v{scheme} signature verification failed")

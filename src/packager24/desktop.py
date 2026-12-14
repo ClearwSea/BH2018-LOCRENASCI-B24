@@ -17,12 +17,12 @@ def main():
 
     root = tk.Tk()
     root.title(TITLE)
-    root.geometry("820x620")
+    root.geometry("880x680")
 
     ttk.Label(root, text=TITLE, font=("Microsoft YaHei UI", 16, "bold")).pack(pady=(12, 4))
     ttk.Label(
         root,
-        text="必填 4 项输入 → 必出 崩坏3·2018 独立版.apk + client-videos-24.zip（客户端哈希仅作参考，不做整包强制阻断）",
+        text="选择四项输入和目标架构。全部构建会生成两个 APK 和一份 client-videos-24.zip。",
     ).pack(pady=(0, 8))
 
     form = ttk.Frame(root, padding=10)
@@ -54,6 +54,16 @@ def main():
         )
     form.columnconfigure(1, weight=1)
 
+    options = ttk.Frame(root)
+    options.pack(fill="x", padx=14, pady=3)
+    ttk.Label(options, text="构建目标").pack(side="left", padx=(0,16))
+    vars_map["abi"] = tk.StringVar(value=settings.get("abi", "armeabi-v7a"))
+    choices = []
+    for label, value in (("A32 手机", "armeabi-v7a"), ("X86 模拟器", "x86"), ("全部构建", "all")):
+        button = ttk.Radiobutton(options, text=label, variable=vars_map["abi"], value=value)
+        button.pack(side="left", padx=(0,20))
+        choices.append(button)
+
     log_box = scrolledtext.ScrolledText(root, height=12, state="disabled")
     log_box.pack(fill="both", expand=True, padx=12, pady=8)
 
@@ -72,20 +82,22 @@ def main():
 
     def start_build():
         cur = {**settings, **{k: v.get().strip() for k, v in vars_map.items()}}
-        save_settings(base, cur)
         try:
             checked = check_settings(cur)
         except Exception as exc:
             messagebox.showerror("输入校验未通过", str(exc), parent=root)
             return
-        stamp = datetime.datetime.now().strftime("bh2018-%Y%m%d-%H%M%S")
+        save_settings(base, cur)
+        stamp = datetime.datetime.now().strftime("B24-%Y%m%d-%H%M%S-%f")
         out_dir = checked["output"] / stamp
-        run_btn.configure(state="disabled")
+        for button in [run_btn, *choices]:
+            button.configure(state="disabled")
         append_log(f"=== 开始构建：{out_dir} ===")
 
         def worker():
             try:
                 receipt = build(
+                    abi=checked["abi"],
                     sea_xapk=checked["sea_xapk"],
                     donor_apk=checked["donor_apk"],
                     resources7x=checked["resources7x"],
@@ -97,19 +109,23 @@ def main():
                     key_alias=checked["key_alias"],
                     progress=append_log,
                 )
+                names = ([row["apk"] for row in receipt["targets"].values()]
+                         if "targets" in receipt else [receipt["apk"]])
+                output_text = "\n".join(str(out_dir / n) for n in names + [receipt["external_pack"]])
                 root.after(
                     0,
                     lambda: messagebox.showinfo(
                         "构建完成",
-                        f"已生成：\n{out_dir / '崩坏3·2018 独立版.apk'}\n{out_dir / 'client-videos-24.zip'}\n\nAPK SHA-256: {receipt['apk_sha256'][:16]}...",
+                        "已生成以下文件\n" + output_text,
                         parent=root,
                     ),
                 )
             except Exception as exc:
                 append_log(f"[错误] {exc}")
-                root.after(0, lambda: messagebox.showerror("构建失败", str(exc), parent=root))
+                root.after(0, lambda error=str(exc): messagebox.showerror("构建失败", error, parent=root))
             finally:
-                root.after(0, lambda: run_btn.configure(state="normal"))
+                for button in [run_btn, *choices]:
+                    root.after(0, lambda b=button: b.configure(state="normal"))
 
         threading.Thread(target=worker, daemon=True).start()
 

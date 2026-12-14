@@ -8,6 +8,10 @@ from modules24 import business_clock24
 
 MODULE_NAME = "economy_gacha"
 
+
+class InventoryFull(ValueError):
+    """A native reward cannot fit in the recipient's inventory."""
+
 # Historical offline themes, filtered against the SEA catalog before use.
 SUPPLY_THEMES = {
     'P01': (3, '尼德霍格翼爪＋叶卡捷琳娜', (20145,30046,30099,30152)),
@@ -149,22 +153,42 @@ def _grant(state, reward, ctx):
     return encoded, list(packets)
 
 
+def reward_error(cmd, payload):
+    """Build a generic failure reply even when a request is malformed."""
+    responses = {114: 115, 203: 204, 288: 289}
+    if cmd not in responses:
+        return []
+    try:
+        fields = _request_uints(payload) if cmd == 114 else _all_uints(payload)
+    except (ValueError, TypeError, IndexError, OverflowError):
+        fields = {}
+    reply = _u(1, 1)
+    if cmd == 114:
+        reply += _u(3, fields.get(1, 0))
+    else:
+        reply += _u(2, fields.get(1, 0)) + _u(3, fields.get(2, 0))
+    return [(responses[cmd], reply)]
+
+
 def mission_reward(state, req_bytes, ctx):
     from copy import deepcopy
     mission_id = _request_uints(req_bytes).get(1, 0)
-    _synchronize_missions(state, ctx)
-    rows = [row for row in state["mission_list"] if row.get("mission_id") == mission_id]
+    work = deepcopy(state)
+    _synchronize_missions(work, ctx)
+    rows = [row for row in work["mission_list"] if row.get("mission_id") == mission_id]
     if len(rows) != 1 or rows[0].get("status") != 3 or rows[0].get("progress", 0) < 1:
         return [(115, _u(1, 3) + _u(3, mission_id))]
     configs = ctx.get("mission_rewards")
     if configs is None or mission_id not in configs:
         raise ValueError("missing SEA mission reward configuration")
     eligible = ctx.get("mission_eligible")
-    if callable(eligible) and not eligible(state, mission_id):
+    if callable(eligible) and not eligible(work, mission_id):
         return [(115, _u(1, 3) + _u(3, mission_id))]
-    work = deepcopy(state)
     reward = configs[mission_id]
-    encoded, sync = _grant(work, reward, ctx)
+    try:
+        encoded, sync = _grant(work, reward, ctx)
+    except InventoryFull:
+        return reward_error(114, req_bytes)
     row = next(row for row in work["mission_list"] if row.get("mission_id") == mission_id)
     row["status"] = 5
     points = reward.get("duty_point", 0)
@@ -206,7 +230,10 @@ def duty_reward(state, req_bytes, ctx):
         raise ValueError("invalid duty threshold")
     if duty.get(point_key, 0) < need:
         return [(289, _u(1, 3) + prefix)]
-    encoded, sync = _grant(work, config["reward"], ctx)
+    try:
+        encoded, sync = _grant(work, config["reward"], ctx)
+    except InventoryFull:
+        return reward_error(288, req_bytes)
     duty[taken_key] = sorted([*duty.get(taken_key, []), duty_id])
     snapshot = mission_data(work, b"", ctx)
     reply = _u(1, 0) + prefix + _bytes(4, encoded)
@@ -230,12 +257,17 @@ def _empty_reward(items):
 
 
 def _spend_hcoin(main, amount):
-    if main.get('hcoin', 0) < amount: return False
-    free = min(main.get('free_hcoin', 0), amount)
-    main['free_hcoin'] = main.get('free_hcoin', 0) - free
-    main['pay_hcoin'] = main.get('pay_hcoin', 0) - (amount - free)
-    if main['pay_hcoin'] < 0: raise ValueError('inconsistent hcoin balance')
-    main['hcoin'] -= amount
+    balance = main.get('hcoin', 0)
+    paid = main.get('pay_hcoin', 0)
+    free = main.get('free_hcoin', 0)
+    if amount < 0 or balance < amount or min(paid, free) < 0 or paid + free > balance:
+        return False
+    # Older offline credits updated only the total. Unclassified value may
+    # be spent as free crystals, never converted into paid entitlements.
+    free += balance - paid - free
+    used = min(free, amount)
+    main.update(hcoin=balance - amount, free_hcoin=free - used,
+                pay_hcoin=paid - (amount - used))
     return True
 
 SHOP_NAMES = {1:'养成材料',2:'角色碎片',3:'武器',4:'圣痕',5:'服饰',6:'置换空间',7:'活动纪念',8:'玩法道具'}
@@ -335,10 +367,14 @@ def buy_goods(state, req_bytes, ctx):
             any(materials.get(identity, {}).get('num', 0) < num for identity,num in costs.items())):
         return [(204, _u(1, 2) + _u(2, sid) + _u(3, gid))]
     main['scoin'] -= cost['scoin']; main['mcoin'] -= cost['mcoin']
-    _spend_hcoin(main, cost['hcoin'])
+    if cost['hcoin'] and not _spend_hcoin(main, cost['hcoin']):
+        return [(204, _u(1, 2) + _u(2, sid) + _u(3, gid))]
     for identity, num in costs.items(): materials[identity]['num'] -= num
     identity, level, num = int(row['ItemID']), int(row['ItemLevel']), int(row['ItemNum'])
-    _, sync = _grant(work, _empty_reward([(identity,level,num)]), ctx)
+    try:
+        _, sync = _grant(work, _empty_reward([(identity,level,num)]), ctx)
+    except InventoryFull:
+        return reward_error(203, req_bytes)
     records[record_key] = count + 1
     reply = b''.join(_u(i,v) for i,v in enumerate((0,sid,gid,count+1,identity,level,num),1))
     state.clear(); state.update(work)
@@ -415,14 +451,16 @@ def _grant_avatar_item(state, item, ctx):
             avatar = {'avatar_id': aid, 'star': 0, 'level': 1, 'exp': 0,
                       'fragment': 0, 'touch_goodfeel': 0, 'stage_goodfeel': 0}
             state['avatar_list'].append(avatar)
-        if count <= 0 or avatar.get('fragment', 0) + count > limit:
-            raise ValueError('avatar fragment limit')
+        if count <= 0:
+            raise ValueError('invalid avatar fragment count')
+        if avatar.get('fragment', 0) + count > limit:
+            raise InventoryFull('avatar fragment limit')
         avatar['fragment'] = avatar.get('fragment', 0) + count
         return split
     if count != 1:
         raise ValueError('invalid avatar card count')
     if len(state['weapon_list']) + len(state['stigmata_list']) >= state['main']['equipment_size_limit']:
-        raise ValueError('equipment capacity exceeded')
+        raise InventoryFull('equipment capacity exceeded')
     used = {x['unique_id'] for key in ('weapon_list', 'stigmata_list') for x in state[key]}
     uid = max(used, default=0) + 1
     if uid > 0xffffffff: raise ValueError('equipment uid exhausted')

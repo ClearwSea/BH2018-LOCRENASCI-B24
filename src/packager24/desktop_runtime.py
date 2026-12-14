@@ -11,6 +11,7 @@ SETTINGS_FILE = "user-data/settings-bh2018.local.json"
 def load_settings(base: Path) -> dict:
     base = Path(base).resolve()
     defaults = {
+        "abi": "armeabi-v7a",
         "sea_xapk": "",
         "donor_apk": "",
         "resources7x": "",
@@ -33,6 +34,9 @@ def save_settings(base: Path, settings: dict):
 
 
 def check_settings(settings: dict):
+    abi = settings.get("abi", "armeabi-v7a")
+    if abi not in ("armeabi-v7a", "x86", "all"):
+        raise ValueError("不支持的构建目标")
     sea = Path(settings.get("sea_xapk", "")).expanduser()
     donor = Path(settings.get("donor_apk", "")).expanduser()
     res7x = Path(settings.get("resources7x", "")).expanduser()
@@ -64,6 +68,10 @@ def check_settings(settings: dict):
         tools / "android/python311/tools/python.exe",
         tools / "android/gradle/gradle-8.9/bin/gradle.bat",
     ]
+    if abi in ("x86", "all"):
+        gradle = tools / "android/gradle/gradle-8.9"
+        needed.extend([gradle / "init.d/bh-x86.gradle",
+                       gradle / "bh-x86-maven/com/chaquo/python/target/3.11.17-0/target-3.11.17-0-x86.zip"])
     missing = [str(p) for p in needed if not p.is_file()]
     if missing:
         raise ValueError("离线工具目录缺少以下文件，请核对 BH-LOCRENASCI-Builder 基础包：\n" + "\n".join(missing))
@@ -71,6 +79,7 @@ def check_settings(settings: dict):
     if not settings.get("output"):
         raise ValueError("请选择输出目录")
     return {
+        "abi": abi,
         "sea_xapk": sea.resolve(),
         "donor_apk": donor.resolve(),
         "resources7x": res7x.resolve(),

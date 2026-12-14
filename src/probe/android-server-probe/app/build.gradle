@@ -2,7 +2,13 @@ plugins { id 'com.android.application'; id 'com.chaquo.python' }
 android {
     namespace 'local.bh3.probe24'
     compileSdk 35
-    defaultConfig { applicationId 'local.bh3.probe24'; minSdk 24; targetSdk 28; versionCode 1; versionName '0.1'; ndk { abiFilters 'armeabi-v7a' } }
+    buildFeatures { buildConfig true }
+    defaultConfig { applicationId 'local.bh3.probe24'; minSdk 24; targetSdk 28; versionCode 1; versionName '0.1'; ndk { abiFilters (project.findProperty('server19Abi') ?: 'armeabi-v7a') } }
+    def targets = defaultConfig.ndk.abiFilters
+    if (targets.size() != 1 || !(targets.first() in ['armeabi-v7a', 'x86'])) {
+        throw new GradleException("Expected one B24 32-bit ABI")
+    }
+    defaultConfig.buildConfigField 'String', 'GAME_ABI', '"' + targets.first() + '"'
     if (System.getenv('R15_ASSETS')) {
         sourceSets.main {
             manifest.srcFile 'src/r15/AndroidManifest.xml'

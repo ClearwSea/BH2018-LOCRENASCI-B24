@@ -102,7 +102,7 @@ class OpenPackager24Tests(unittest.TestCase):
         )
         after = int(time.time())
         raw_items = rsp["bulletin_list"]
-        self.assertEqual(len(raw_items), 10)
+        self.assertEqual(len(raw_items), 12)
         parsed = []
         for raw in raw_items:
             row = {}
@@ -111,17 +111,33 @@ class OpenPackager24Tests(unittest.TestCase):
                 row[name] = val.decode("utf-8") if wire == 2 else val
             parsed.append(row)
         tab0 = [r for r in parsed if r.get("type") == 0]
-        self.assertEqual(len(tab0), 4)
+        self.assertEqual(len(tab0), 5)
         guide = next(r for r in tab0 if r["title_button"] == "V2.4离线版说明")
-        update = next(r for r in tab0 if r["title_button"] == "更新公告V0.1.2")
+        update = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.0")
+        old = next(r for r in tab0 if r["title_button"] == "更新公告V0.1.2")
         update_v011 = next(r for r in tab0 if r["title_button"] == "更新公告V0.1.1")
         self.assertGreater(guide["weight"], update["weight"])
         self.assertGreater(update["weight"], update_v011["weight"])
         self.assertIn("详见左侧更新公告", guide["content"])
-        self.assertIn("当前版本为B24-V0.1.2", update["content"])
+        self.assertIn("<color=#FF4040FF>当前版本为V0.2.0</color>", update["content"])
+        self.assertIn("<color=#FF4040FF>该公告面向V0.1.2</color>", old["content"])
+        self.assertIn("圣痕词缀洗炼异常", old["content"])
+        self.assertEqual(len({r["id"] for r in parsed}), len(parsed))
+        for kind in (0, 1):
+            rows = [r for r in parsed if r["type"] == kind]
+            self.assertEqual([r["weight"] for r in rows], [1000, 103, 102, 101, 100])
+            self.assertEqual([r["id"] for r in rows], [v + kind for v in (201801, 201841, 201831, 201821, 201811)])
+            self.assertEqual(rows[1]["content"], update["content"])
+            self.assertEqual(sum("当前版本为" in r["content"] for r in rows), 1)
+            for label in ("本次修复与改进", "更新提示", "问题反馈"):
+                self.assertIn("<color=#00C3FFFF>" + label + "</color>", rows[1]["content"])
+            self.assertEqual(len(bulletin24.response({"type": kind + 2, "bulletin_id_list": [201831 + kind]})["bulletin_list"]), 1)
         self.assertIn("该公告面向V0.1.1", update_v011["content"])
-        self.assertIn("虚拟训练场", update["content"])
-        self.assertIn("圣痕词缀洗炼异常", update["content"])
+        self.assertIn("新增</color><b>X86架构模拟器支持（实验性）</b>，\n目标模拟器版本：<color=#00C3FFFF>雷电模拟器9.5.39.0（Android9）</color>", update["content"])
+        self.assertIn("尝试</color>在启动时会进行<b>兼容性检查</b>，确保安装了对应架构版本", update["content"])
+        self.assertEqual(update["content"].count("尝试修复</color><b>"), 3)
+        self.assertNotIn("</color> <b>", update["content"])
+        self.assertEqual(update["content"].count("</b>，\n"), 4)
         self.assertEqual(guide["banner_path"], "/local/announcement.png")
         self.assertEqual(update["banner_path"], "/local/update.png")
         for row in tab0:

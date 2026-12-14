@@ -503,6 +503,47 @@ def player_card_change(state, req_bytes, ctx):
     state['card']=card
     return [(583,encoded)]
 
+def _grant_signin(state, reward, ctx):
+    from modules24.native_missions import split_inventory_reward, defer_inventory
+    from modules24.economy_gacha import _grant
+    actual, deferred, excess = split_inventory_reward(state, reward, ctx)
+    result = _grant(state, actual, ctx)
+    defer_inventory(state, deferred, excess)
+    return result
+
+
+def _retry_signin(state, ctx):
+    from modules24.native_missions import split_inventory_reward
+    # The account transaction commits inventory and remainder together.
+    pending = state.get('signin_pending')
+    if not pending:
+        return []
+    from modules24.economy_gacha import _grant
+    reward = dict.fromkeys(('exp', 'hcoin', 'stamina', 'skill_point', 'friends_point', 'duty_point'), 0)
+    reward.update(items=pending['items'], scoin=pending['scoin'])
+    actual, deferred, excess = split_inventory_reward(state, reward, ctx)
+    if not actual['items'] and not actual['scoin']:
+        return []
+    _, sync = _grant(state, actual, ctx)
+    if deferred or excess:
+        state['signin_pending'] = {'items': deferred, 'scoin': excess}
+    else:
+        del state['signin_pending']
+    return sync
+
+
+def signin_error(cmd, payload):
+    from modules24.economy_gacha import _u
+    body = _u(1, 1)
+    if cmd in (336, 338):
+        try:
+            identity = next((v for n, w, v in iter_fields(payload) if (n, w) == (1, 0)), 0)
+        except (ValueError, IndexError, StopIteration):
+            identity = 0
+        body += _u(2, identity)
+    return [(cmd + 1, body)]
+
+
 def _newbie_state(state, ctx):
     day = business_clock24.today(ctx, 'newbie_today')
     today = day.isoformat()
@@ -531,12 +572,12 @@ def newbie_data(state, req_bytes, ctx):
     result=_u(1,0)+_u(2,runtime['login_days'])
     result+=b''.join(_u(3,x) for x in runtime['taken_days'])
     result+=b''.join(_u(4,x) for x in runtime['taken_levels'])
-    return [(335,result)]
+    return [(335,result)] + _retry_signin(state, ctx)
 
 
 def _newbie_claim(state, req_bytes, ctx, kind):
     from copy import deepcopy
-    from modules24.economy_gacha import _u, _bytes, _grant
+    from modules24.economy_gacha import _u, _bytes
     fields=list(iter_fields(req_bytes))
     if len(fields)!=1 or fields[0][0:2]!=(1,0): raise ValueError('invalid newbie claim')
     identity=fields[0][2]; rsp=337 if kind=='day' else 339
@@ -545,12 +586,12 @@ def _newbie_claim(state, req_bytes, ctx, kind):
     taken=runtime['taken_days' if kind=='day' else 'taken_levels']
     valid=(kind,identity) in rewards and identity not in taken
     if kind=='day':
-        valid=valid and runtime['active'] and identity <= runtime['login_days'] and identity == len(taken)+1 and runtime['last_take_date']!=today
+        valid=valid and runtime['active'] and identity <= runtime['login_days'] and identity == len(taken)+1
     else: valid=valid and identity <= work['main']['level']
     if not valid: return [(rsp,_u(1,1)+_u(2,identity))]
     configured=rewards[kind,identity]
     if configured is None: raise ValueError('missing newbie reward configuration')
-    encoded,reward_sync=_grant(work,configured,ctx)
+    encoded,reward_sync=_grant_signin(work,configured,ctx)
     taken.append(identity);taken.sort()
     if kind=='day':runtime['last_take_date']=today
     from modules24.native_metadata import stage_sync
@@ -802,7 +843,7 @@ def signin_status(state, req_bytes, ctx):
     if list(iter_fields(req_bytes)): raise ValueError('unexpected sign-in request fields')
     now, signed, day, rid, eligible = _signin_status(state, ctx)
     from modules24.economy_gacha import _u
-    return [(122, _u(1, 0) + _u(2, int(eligible)) + _u(3, day) + _u(4, rid))]
+    return [(122, _u(1, 0) + _u(2, int(eligible)) + _u(3, day) + _u(4, rid))] + _retry_signin(state, ctx)
 
 
 def signin_claim(state, req_bytes, ctx):
@@ -823,20 +864,7 @@ def signin_claim(state, req_bytes, ctx):
         if entry is None: break
         if entry[1] is None: raise ValueError('missing sign-in reward configuration')
         reward = entry[1]
-        if reward.get('items'):
-            limits = ctx.get('shop_materials', {})
-            balances = {row['id']: row['num'] for row in work['material_list']}
-            items = []
-            for identity, level, count in reward['items']:
-                if identity in limits and count > 0:
-                    remaining = max(0, int(limits[identity]['quantityLimit']) - balances.get(identity, 0))
-                    count = min(count, remaining)
-                    if not count:
-                        continue
-                    balances[identity] = balances.get(identity, 0) + count
-                items.append((identity, level, count))
-            reward = {**reward, 'items': items}
-        encoded, _ = _grant(work, reward, grant_ctx)
+        encoded, _ = _grant_signin(work, reward, grant_ctx)
         rewards.append(encoded)
     work['sign_in_runtime'] = {'year': now.year, 'month': now.month,
                                'signed_days': signed + len(rewards)}

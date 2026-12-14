@@ -31,6 +31,8 @@
     "prototype-data.json",
     "story-data.json"
   ],
+  "supported_abis": ["armeabi-v7a", "x86"],
+  "batch_outputs": ["B24-A32.apk", "B24-X86.apk", "client-videos-24.zip"],
   "outputs": [
     "崩坏3·2018 独立版.apk",
     "client-videos-24.zip",

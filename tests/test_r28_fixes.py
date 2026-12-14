@@ -106,6 +106,9 @@ def test_item5_cabin_tech_negative_coords_and_validate():
 
 def test_item6_grand_keys():
     state = _make_state()
+    # SEA 2.4 key 201 and 203 fixtures. The shared sample uses unrelated IDs.
+    state["weapon_list"][0]["id"] = 20590
+    state["weapon_list"][1]["id"] = 20700
     state["grand_keys"] = [{"id": i, "unlock_level": 1, "level": 1} for i in (1, 2, 3, 4)]
     snap = island24.get_grand_key_snapshot(state)
     decoded = {proto24.decode("GrandKey", b)["id"]: proto24.decode("GrandKey", b) for b in snap["key_list"]}

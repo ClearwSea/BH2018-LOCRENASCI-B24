@@ -48,7 +48,9 @@ import java.util.Locale;
 
 /** Native launcher presentation. All actions and progress come from IntegratedActivity. */
 final class LauncherScreen {
-    static final String VERSION = "B24-V0.1.2";
+    static final String VERSION = "B24-V0.2.0";
+    static final String TARGET = local.bh3.probe24.BuildConfig.GAME_ABI;
+    static final String DISPLAY_VERSION = VERSION + ("x86".equals(TARGET) ? " [X86]" : " [A32]");
     interface Actions {
         void selectResource();
         void selectSave();
@@ -129,7 +131,7 @@ final class LauncherScreen {
     }
     private void sync(){
         for(TextView v:actionButtons){v.setEnabled(enabled);v.setAlpha(enabled?1f:.48f);}
-        if(exportControl!=null){boolean can=enabled&&canExport;exportControl.setEnabled(can);exportControl.setAlpha(can?1f:.48f);}
+        if(exportControl!=null){boolean can=canExport;exportControl.setEnabled(can);exportControl.setAlpha(can?1f:.48f);}
         if(damageSwitch!=null)damageSwitch.setEnabled(enabled);
         if(startControl!=null){startControl.setEnabled(enabled);startControl.setAlpha(enabled?1f:.48f);startControl.setText(running?"正在准备游戏…":"开始游戏     →");}
         String heading=failed?"操作未完成":running?"正在准备游戏":"等待开始启动";
@@ -179,7 +181,7 @@ final class LauncherScreen {
         LinearLayout h=panel(0xff24272b);h.setBackground(new HeroArt(compact));h.setPadding(d(compact?14:18),d(compact?9:14),d(compact?14:18),d(compact?8:14));
         LinearLayout top=row();top.addView(text("LEGACY PROJECT / 2018",compact?8:11,muted,true),new LinearLayout.LayoutParams(0,-2,1));top.addView(text("●  LOCAL BUILD",compact?8:10,green,true));h.addView(top);
         add(h,text("崩壞3rd · 2018",compact?23:26,white,true),compact?4:12);
-        String subtitle="LOC-RENASCI 项目 / "+VERSION;TextView sub=text(subtitle,compact?10:12,0xffc0c5ca,compact);
+        String subtitle="LOC-RENASCI 项目 / "+DISPLAY_VERSION;TextView sub=text(subtitle,compact?10:12,0xffc0c5ca,compact);
         SpannableString highlighted=new SpannableString(subtitle);int version=subtitle.indexOf(VERSION);highlighted.setSpan(new ForegroundColorSpan(0xffb9dcf1),version,subtitle.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);highlighted.setSpan(new StyleSpan(Typeface.BOLD),version,subtitle.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);sub.setText(highlighted);add(h,sub,compact?1:3);
         if(compact){View divider=new View(activity);divider.setBackgroundColor(line);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,d(1));p.topMargin=d(6);h.addView(divider,p);}
         LinearLayout bottom=row();bottom.addView(text("由 GitHub/ClearwSea 适配",compact?9:10,muted,false),new LinearLayout.LayoutParams(0,-2,1));
@@ -398,7 +400,7 @@ final class LauncherScreen {
         steps=new Steps();LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,d(42));sp.topMargin=d(7);details.addView(steps,sp);
         LinearLayout last=row();last.setPadding(d(8),d(6),d(8),d(6));last.setBackground(shape(0xff101316,0xff303439,7));last.addView(text("LATEST",8,0xffb6c0cc,true));latestText=text(latest,8,0xffc3c9d0,false);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.leftMargin=d(6);last.addView(latestText,lp);add(details,last,3);
         LinearLayout buttons=row();buttons.addView(button(showLog?"收起详细日志 ↑":"查看详细日志 ↓",()->{showLog=!showLog;render();}));LinearLayout.LayoutParams cb=new LinearLayout.LayoutParams(-2,-2);cb.leftMargin=d(5);buttons.addView(button("复制日志",()->{ClipboardManager clipboard=(ClipboardManager)activity.getSystemService(Activity.CLIPBOARD_SERVICE);clipboard.setPrimaryClip(ClipData.newPlainText("启动日志",logText()));Toast.makeText(activity,"已复制启动日志",Toast.LENGTH_SHORT).show();}),cb);add(details,buttons,7);
-        if(showLog){LinearLayout log=col();log.setPadding(d(8),d(7),d(8),d(7));log.setBackground(shape(0xff101316,0xff303439,7));LinearLayout lh=row();lh.addView(text("EXECUTION LOG",8,muted,true),new LinearLayout.LayoutParams(0,-2,1));logCount=text("",8,muted,true);lh.addView(logCount);log.addView(lh);logBody=text(logText(),8,0xffbcc4cb,false);logBody.setTypeface(Typeface.MONOSPACE);logBody.setLineSpacing(d(2),1);add(log,logBody,6);add(details,log,7);}
+        if(showLog){add(details,button("设备兼容性信息",()->StartupArchitecture.info(activity,enabled && !running)),6);LinearLayout log=col();log.setPadding(d(8),d(7),d(8),d(7));log.setBackground(shape(0xff101316,0xff303439,7));LinearLayout lh=row();lh.addView(text("EXECUTION LOG",8,muted,true),new LinearLayout.LayoutParams(0,-2,1));logCount=text("",8,muted,true);lh.addView(logCount);log.addView(lh);logBody=text(logText(),8,0xffbcc4cb,false);logBody.setTypeface(Typeface.MONOSPACE);logBody.setLineSpacing(d(2),1);add(log,logBody,6);add(details,log,7);}
         mon.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout.LayoutParams ml=new LinearLayout.LayoutParams(-1,0,1);ml.topMargin=d(7);ml.bottomMargin=d(7);p.addView(mon,ml);p.addView(startButton(landscape),new LinearLayout.LayoutParams(-1,d(42)));return p;
     }
     void render(){

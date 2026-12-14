@@ -221,12 +221,48 @@ def stage_act_difficulty_snapshot(state, catalog):
             for (act, diff), indices in sorted(groups.items())]
 
 
+def recover_interrupted_stage(account):
+    """Only a fresh game server can discard an abandoned ordinary battle."""
+    from copy import deepcopy
+    import logging
+    with account.lock:
+        active = account.data.get('stage_runtime', {}).get('active')
+        if not active or active.get('kind') or 'fingerprint' not in active:
+            return
+        # The entry cost was committed on begin. No settlement or reward is due.
+        candidate = deepcopy(account.data)
+        candidate['stage_runtime']['active'] = None
+        account._validate(candidate)
+        if account.path is not None:
+            account._save(candidate)
+        account.data = candidate
+        logging.info('Closed interrupted stage %s on server startup', active.get('stage_id'))
+
+
+def rollover_story_attempts(state, ctx):
+    """Refresh only hard and nightmare story counters at the shared 04:00 boundary."""
+    daily_ids = getattr(ctx.get('stage_config'), 'daily_story_ids', None)
+    if not daily_ids:
+        return
+    today = business_clock24.today(ctx).isoformat()
+    previous = state.get('stage_daily_runtime', {}).get('day')
+    if previous and previous >= today:
+        return
+    # A legacy save has no trustworthy date. Keep its counts until the first rollover.
+    if previous:
+        for row in state.get('stage_list', ()):
+            if row['id'] in daily_ids:
+                row.update(enter_times=0, reset_times=0, assist_enter_times=0)
+    state.setdefault('stage_daily_runtime', {})['day'] = today
+
+
 def stage_snapshot(state, req_bytes, ctx):
     """Expose available stages without persisting synthetic progress."""
     from copy import deepcopy
     from modules24.battle_lab24 import stage_id as training_stage_id
     ids = _repeated_uint(_fields(req_bytes), 1)
     is_all = not ids or ids == [0]
+    rollover_story_attempts(state, ctx)
     rows = deepcopy(state.get('stage_list', []))
     stored = {row['id']: row for row in rows}
     if len(stored) != len(rows):
@@ -293,6 +329,7 @@ def stage_begin(state, req_bytes, ctx):
         return [(44, _uint(1, 5))]
     if state['main']['level'] < config['unlockPlayerLevel']:
         return [(44, _uint(1, 3))]
+    rollover_story_attempts(state, ctx)
     stages = state.get('stage_list', [])
     by_id = {row['id']: row for row in stages}
     if len(by_id) != len(stages):
@@ -310,7 +347,7 @@ def stage_begin(state, req_bytes, ctx):
     fingerprint = hashlib.sha256(req_bytes).hexdigest()
     active = runtime.get('active')
     if active:
-        if active['fingerprint'] == fingerprint:
+        if active.get('fingerprint') == fingerprint:
             return [(44, bytes.fromhex(active['begin_response']))]
         return [(44, _uint(1, 1))]
     weekday = ctx.get('weekday_catalog')
@@ -466,7 +503,7 @@ def load_compat_stage_provider(apk_path):
     with Path(apk_path).open('rb') as stream:
         if hashlib.file_digest(stream, 'sha256').hexdigest() != '41b0dfa3ed7ffb07cee808acab3691c7ada5f28361023b0c88f3b2aa2a2af042':
             raise ValueError('unexpected 2.4 donor APK')
-    raw = read_native_catalog(apk_path, (*TABLES, 'stagedata_main', 'stagedata_activity', 'materialdata', 'playerleveldata', 'rewarddata'))
+    raw = read_native_catalog(apk_path, (*TABLES, 'stagedata_main', 'stagedata_activity', 'materialdata', 'playerleveldata', 'rewarddata', 'avatarfragmentdata'))
     tables = {}
     for name, (key, lists, integers) in TABLES.items():
         rows = {}
@@ -498,6 +535,7 @@ def load_compat_stage_provider(apk_path):
         config['unlockStarNum'] = int(row['unlockStarNum'])
         config['restrictList'] = [int(x) for x in row['restrictList'].split(',') if x]
         config['type'] = int(row['type'])
+        config['difficulty'] = int(row.get('difficulty') or 0)
         for field in ('playerExpReward', 'avatarExpReward', 'scoinReward'):
             config[field] = int(row[field])
         config['challengeRewards'] = [int(part.split(':')[1]) for part in row['challengeList'].split(',') if part and part != '0']
@@ -519,6 +557,16 @@ def load_compat_stage_provider(apk_path):
     materials = {int(row['ID']): row for row in raw['materialdata'] if _available(row)}
     weapons = {int(row['ID']): row for row in raw['weapondata'] if _available(row)}
     stigmata = {int(row['ID']): row for row in raw['stigmatadata'] if _available(row)}
+    fragments = {int(row['ID']): row for row in raw['avatarfragmentdata'] if _available(row)}
+    fragment_avatars = {}
+    for row in raw['avatardata']:
+        if not _available(row):
+            continue
+        fragment_id = int(row['avatarFragmentID'])
+        if fragment_id in fragments:
+            if fragment_id in fragment_avatars:
+                raise ValueError('ambiguous avatar fragment mapping')
+            fragment_avatars[fragment_id] = row
     player_levels = {int(row['level']): row for row in raw['playerleveldata'] if _available(row)}
     avatar_levels = {int(row['level']): row for row in raw['avatarleveldata'] if _available(row)}
     rewards = {int(row['RewardID']): row for row in raw['rewarddata'] if _available(row)}
@@ -534,11 +582,13 @@ def load_compat_stage_provider(apk_path):
             raise ValueError('invalid captain level')
         plan = []
         for item_id, level, count in config['firstDisplayDropList']:
-            matches = [table for table in (materials, weapons, stigmata) if item_id in table]
+            matches = [table for table in (materials, weapons, stigmata, fragments) if item_id in table]
             if len(matches) != 1:
                 raise ValueError('OPEN ambiguous first-clear item metadata')
+            if matches[0] is fragments and item_id not in fragment_avatars:
+                raise ValueError('missing avatar fragment mapping')
             row = matches[0][item_id]
-            if matches[0] is not materials:
+            if matches[0] is weapons or matches[0] is stigmata:
                 level = level or 1
             if count <= 0:
                 raise ValueError('invalid first-clear display quantity')
@@ -589,12 +639,32 @@ def load_compat_stage_provider(apk_path):
         for avatar in state['avatar_list']:
             if avatar['avatar_id'] in active['avatar_id_list']:
                 add_exp(avatar, config['avatarExpReward'], avatar_levels, avatar_limit)
-        for item in drops:
-            identity, count, level = item['item_id'], item['num'], item['level']
-            matches = [table for table in (materials, weapons, stigmata) if identity in table]
+        # Preflight uses a disposable copy. Only a committed win persists overflow.
+        from modules24.native_missions import split_inventory_reward, defer_inventory
+        inventory = {'shop_materials': materials, 'shop_weapons': weapons,
+                     'shop_stigmata': stigmata, 'gacha_avatar_fragments': fragment_avatars,
+                     'gacha_fragment_rows': fragments}
+        items = [(item['item_id'], item['level'], item['num']) for item in drops]
+        for identity, level, count in items:
+            tables = [t for t in (materials, weapons, stigmata, fragments) if identity in t]
+            if len(tables) != 1:
+                raise ValueError('OPEN unsupported drop type')
+            table = tables[0]
+            if table is fragments and identity not in fragment_avatars:
+                raise ValueError('missing avatar fragment mapping')
+            if (table is weapons or table is stigmata) and not 1 <= level <= int(table[identity]['maxLv']):
+                raise ValueError('invalid equipment level')
+        actual, deferred, _ = split_inventory_reward(state, {'items': items}, inventory)
+        defer_inventory(state, deferred)
+        for identity, level, count in actual['items']:
+            matches = [table for table in (materials, weapons, stigmata, fragments) if identity in table]
             if len(matches) != 1:
                 raise ValueError('OPEN unsupported drop type')
-            if matches[0] is materials:
+            if matches[0] is fragments:
+                from modules24.economy_gacha import _grant_avatar_item
+                _grant_avatar_item(state, (identity, level, count),
+                                   {'gacha_avatar_fragments': fragment_avatars, 'gacha_fragment_rows': fragments})
+            elif matches[0] is materials:
                 matches = [x for x in state['material_list'] if x['id'] == identity]
                 if len(matches) > 1:
                     raise ValueError('duplicate material')
@@ -630,5 +700,7 @@ def load_compat_stage_provider(apk_path):
     def stage_config(identity):
         return stages.get(identity)
     stage_config.stage_configs = stages
+    stage_config.daily_story_ids = frozenset(sid for sid, cfg in stages.items()
+                                             if cfg['type'] == 1 and cfg['difficulty'] in (2, 3))
     stage_config.chapter_catalog = {'stagedata_main': raw['stagedata_main']}
     return lookup, stage_config, stage_available, stage_plan, stage_settle, stage_preflight

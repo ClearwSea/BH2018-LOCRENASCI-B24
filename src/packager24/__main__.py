@@ -16,9 +16,10 @@ def main():
     p.add_argument("--keystore", type=Path, help="自定义签名密钥 (.jks/.p12)")
     p.add_argument("--key-alias", default="bh2018-builder")
     p.add_argument("--key-password", default=None)
+    p.add_argument("--abi", choices=("armeabi-v7a", "x86", "all"), default="armeabi-v7a")
     args = p.parse_args()
     build(
-        sea_xapk=args.sea_xapk,
+        abi=args.abi, sea_xapk=args.sea_xapk,
         donor_apk=args.donor_apk,
         resources7x=args.resources7x,
         supplements=args.supplements,

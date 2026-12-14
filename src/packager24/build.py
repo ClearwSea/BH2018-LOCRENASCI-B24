@@ -61,7 +61,27 @@ def icon_images(supplements_bundle: SupplementsBundle):
     return result
 
 
-def dispatch(sea: Path, out: Path):
+ARM = "armeabi-v7a"
+TARGETS = {ARM: "A32", "x86": "X86"}
+
+
+def dispatch(sea: Path, out: Path, abi=ARM):
+    if abi not in TARGETS:
+        raise ValueError("Unsupported ABI: " + str(abi))
+    if abi == "x86":
+        # Keep the original x86 library intact until the runtime is frozen.
+        from .x86_layout import ORIGINAL_SHA256
+        from build_sea24 import is_signature
+        with ZipFile(sea) as outer, outer.open(APK) as stream, ZipFile(stream) as src, ZipFile(out, "x") as dst:
+            if sha_bytes(src.read("lib/x86/libil2cpp.so")) != ORIGINAL_SHA256:
+                raise ValueError("Unexpected SEA 2.4 x86 input")
+            for item in src.infolist():
+                name = item.filename
+                if item.is_dir() or is_signature(name) or (name.startswith("lib/") and not name.startswith("lib/x86/")):
+                    continue
+                with src.open(item) as f, dst.open(copy.copy(item), "w") as target:
+                    shutil.copyfileobj(f, target, 1024 * 1024)
+        return
     from build_sea24 import is_signature
 
     rule = json.loads((SRC_ROOT / "rules/dispatch-patch.json").read_text(encoding="utf-8"))
@@ -279,7 +299,7 @@ def stage_gal_asb(manifest: Path, zip_path: Path, supplements_bundle: Supplement
     manifest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def host(stage: Path, temp: Path, manifest: Path, donor: Path, sea: Path, tools_dir: Path, supplements_bundle: SupplementsBundle):
+def host(stage: Path, temp: Path, manifest: Path, donor: Path, sea: Path, tools_dir: Path, supplements_bundle: SupplementsBundle, abi=ARM):
     android_root = tools_dir / "android"
     assets = temp / "assets"
     assets.mkdir()
@@ -323,7 +343,7 @@ def host(stage: Path, temp: Path, manifest: Path, donor: Path, sea: Path, tools_
         TMP=str(temp),
     )
     subprocess.run(
-        [str(android_root / "gradle/gradle-8.9/bin/gradle.bat"), "-p", str(project), "--offline", "--no-daemon", "--console=plain", "assembleDebug"],
+        [str(android_root / "gradle/gradle-8.9/bin/gradle.bat"), "-p", str(project), "--offline", "--no-daemon", "--console=plain", "-Pserver19Abi=" + abi, "assembleDebug"],
         env=env,
         check=True,
     )
@@ -367,7 +387,7 @@ def patch_one_click_login(raw: bytes) -> bytes:
     return bytes(patched)
 
 
-def merge(game: Path, host_apk: Path, sea: Path, shop: Path, output: Path, legacy, supplements_bundle: SupplementsBundle):
+def merge(game: Path, host_apk: Path, sea: Path, shop: Path, output: Path, legacy, supplements_bundle: SupplementsBundle, abi=ARM):
     from .battle_lab_native import patch as patch_battle_lab
     from .private_png import patch_images
     from build_sea24 import is_signature
@@ -385,6 +405,8 @@ def merge(game: Path, host_apk: Path, sea: Path, shop: Path, output: Path, legac
             name = item.filename
             if item.is_dir() or is_signature(name):
                 continue
+            if name.startswith("lib/") and not name.startswith(f"lib/{abi}/"):
+                continue
             if name in names:
                 raise ValueError("duplicate game entry: " + name)
             with dst.open(copy.copy(item), "w") as out:
@@ -394,6 +416,12 @@ def merge(game: Path, host_apk: Path, sea: Path, shop: Path, output: Path, legac
                     out.write(manifest_bytes(src.read(item), legacy))
                 elif name == "classes.dex":
                     out.write(patch(src.read(item)))
+                elif name == "lib/x86/libil2cpp.so":
+                    from .x86_preview import patch as patch_x86
+                    client, report = patch_x86(src.read(item), wrapper.read("assets/r15-runtime.zip"))
+                    expected_client_sha = report["merged"]
+                    (output.parent / "x86-patches.json").write_text(json.dumps(report, indent=2), encoding="utf8")
+                    out.write(client)
                 elif name == LIB:
                     patch_input = build_damage_switch(feedback(src.read(item)))
                     client = show_local_security(
@@ -434,7 +462,7 @@ def merge(game: Path, host_apk: Path, sea: Path, shop: Path, output: Path, legac
             if re.fullmatch(r"classes\d*\.dex", name):
                 name = f"classes{next_dex}.dex"
                 next_dex += 1
-            elif not name.startswith(("assets/", "lib/armeabi-v7a/")):
+            elif not name.startswith(("assets/", f"lib/{abi}/")):
                 continue
             if name in names:
                 if src.read(name) != wrapper.read(item):
@@ -458,7 +486,49 @@ def merge(game: Path, host_apk: Path, sea: Path, shop: Path, output: Path, legac
     return expected_client_sha
 
 
-def build(
+def build(*, abi=ARM, output_dir, **kwargs):
+    if abi in TARGETS:
+        return _single(abi=abi, output_dir=output_dir, **kwargs)
+    if abi != "all":
+        raise ValueError("Unsupported ABI: " + str(abi))
+    out = Path(output_dir).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        raise FileExistsError(out)
+    if not kwargs.get("keys_dir"):
+        kwargs["keys_dir"] = out / "_keys"
+    results = {}
+    shared = {}
+    log = kwargs.get("progress") or print
+    for target, label in TARGETS.items():
+        try:
+            directory = out / label
+            receipt = _single(abi=target, output_dir=directory, shared=shared, **kwargs)
+            name = "B24-" + label + ".apk"
+            built = directory / receipt["apk"]
+            built.rename(out / name)
+            sidecar = built.with_suffix(".apk.idsig")
+            if sidecar.exists():
+                sidecar.rename(out / (name + ".idsig"))
+            receipt.update(apk="../" + name, external_pack="../client-videos-24.zip")
+            (directory / "build-receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf8")
+            results[target] = dict(status="success", apk=name, sha256=receipt["apk_sha256"],
+                                   video_sha256=receipt["video_zip_sha256"])
+        except Exception as exc:
+            import traceback
+            traceback.print_exc()
+            log(f"{label} 构建失败，{exc}")
+            results[target] = dict(status="failed", error=str(exc))
+        failed = any(r["status"] == "failed" for r in results.values())
+        summary = dict(status="failed" if failed else "success" if len(results)==2 else "running",
+                       targets=results, external_pack="client-videos-24.zip")
+        (out / "build-receipt.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf8")
+    if failed:
+        raise RuntimeError(f"部分或全部目标失败，已保留成功产物和构建记录。目录 {out}")
+    return summary
+
+
+def _single(
     *,
     sea_xapk: Path,
     donor_apk: Path,
@@ -470,7 +540,7 @@ def build(
     keystore: Path = None,
     key_alias: str = "bh2018-builder",
     key_password: str = None,
-    progress=None,
+    progress=None, abi=ARM, shared=None,
 ):
     log = progress or (lambda msg: print(msg, flush=True))
     if str(SRC_ROOT) not in sys.path:
@@ -491,6 +561,7 @@ def build(
     out.mkdir(parents=True, exist_ok=True)
 
     log("1/8 校验输入结构与参考哈希（哈希仅作参考，不做整包强制阻断）……")
+    log("构建目标 " + TARGETS[abi])
     identify_sea(sea)
     identify_donor(donor)
     sea_sha = hash_file(sea)
@@ -512,10 +583,11 @@ def build(
         base_apk, game_apk = temp / "dispatch.apk", temp / "game.apk"
 
         log("3/8 打 SEA 2.4 Dispatch 与本地资源注入补丁……")
-        dispatch(sea, base_apk)
+        dispatch(sea, base_apk, abi)
         build_local24.build(base_apk, donor, game_apk, practice=True)
-        with ZipFile(game_apk) as apk:
-            feedback(apk.read(LIB))
+        if abi == ARM:
+            with ZipFile(game_apk) as apk:
+                feedback(apk.read(LIB))
         shop = temp / "shop"
         shop_mod.build_empty_shop_resource(game_apk, shop)
 
@@ -530,15 +602,25 @@ def build(
         legacy.verify_staged_providers(stage)
 
         log("5/8 生成配套外置资源包（client-videos-24.zip，含主游戏 OBB 与 105 段 CG）……")
-        videos = build_media(out, res7x, supp_bundle, ffmpeg_exe, sea_xapk=sea, progress=log)
         manifest = out / "client-resources.json"
+        video = out / "client-videos-24.zip"
+        if shared:
+            videos = shared["videos"]
+            manifest.write_bytes(shared["manifest"])
+            video = shared["video"]
+            verify_video(video, manifest)
+        else:
+            videos = build_media(out, res7x, supp_bundle, ffmpeg_exe, sea_xapk=sea, progress=log)
+            if shared is not None:
+                video = video.rename(out.parent / video.name)
+                shared.update(video=video, videos=videos, manifest=manifest.read_bytes())
 
         log("6/8 编译 Android 宿主承载层……")
-        host_apk, ui_hash_map = host(stage, temp, manifest, donor, sea, tools_dir, supp_bundle)
+        host_apk, ui_hash_map = host(stage, temp, manifest, donor, sea, tools_dir, supp_bundle, abi)
 
         log("7/8 组装独立版 APK 并打入原生补丁与资源……")
         unsigned = temp / "unsigned.apk"
-        expected_client_sha = merge(game_apk, host_apk, sea, shop, unsigned, legacy, supp_bundle)
+        expected_client_sha = merge(game_apk, host_apk, sea, shop, unsigned, legacy, supp_bundle, abi)
         shop_mod.verify_empty_shop_resource(unsigned)
         legacy.verify_apk_manifest(unsigned)
 
@@ -554,7 +636,7 @@ def build(
             ks_dir = Path(keys_dir).resolve() if keys_dir else (out / "_keys")
             ks_path, ks_alias, ks_pass = ensure_local_keystore(ks_dir, java_home, alias=key_alias)
 
-        final = out / "崩坏3·2018 独立版.apk"
+        final = out / ("B24-X86.apk" if abi == "x86" else "崩坏3·2018 独立版.apk")
         zipalign_and_sign(unsigned, temp, final, android_root, ks_path, ks_alias, ks_pass)
         shop_mod.verify_empty_shop_resource(final)
         practice_receipt = verify_battle_lab(final, donor)
@@ -562,7 +644,19 @@ def build(
         verify_ui(final, ui_hash_map)
 
         with ZipFile(final) as apk:
-            final_elf_sha = sha_bytes(apk.read(LIB))
+            libs = [n for n in apk.namelist() if n.startswith("lib/") and n.endswith(".so")]
+            if len(libs) != len(set(libs)) or {n.split("/")[1] for n in libs} != {abi}:
+                raise ValueError("Unexpected native library layout")
+            for name in libs:
+                with apk.open(name) as lib:
+                    header = lib.read(20)
+                if header[:6] != b"\x7fELF\x01\x01" or int.from_bytes(header[18:20],"little") != (3 if abi=="x86" else 40):
+                    raise ValueError("Wrong ELF target: " + name)
+            if not {f"lib/{abi}/{n}.so" for n in ("libmain","libunity","libpython3.11","libchaquopy_java")} <= set(libs):
+                raise ValueError("Missing game or host libraries")
+            if apk.read("assets/r15-runtime.zip") != (temp / "assets/r15-runtime.zip").read_bytes():
+                raise ValueError("Runtime changed after native patching")
+            final_elf_sha = sha_bytes(apk.read(f"lib/{abi}/libil2cpp.so"))
             if final_elf_sha != expected_client_sha:
                 raise ValueError("signed libil2cpp.so mismatch")
             for name, expected_icon in icon_images(supp_bundle).items():
@@ -580,9 +674,10 @@ def build(
                         raise ValueError("r15-runtime.zip manifest.json missing: " + req_rt)
             if apk.read("assets/client-resources.json") != manifest.read_bytes():
                 raise ValueError("embedded resource manifest differs")
-        verify_video(out / "client-videos-24.zip", manifest)
+        verify_video(video, manifest)
 
         receipt = {
+            "abi": abi, "apk": final.name, "external_pack": video.name,
             "profile_sha256": hash_file(PACKAGE / "profile.json"),
             "sea_sha256": sea_sha,
             "sea_matches_reference": sea_sha == SEA_REFERENCE_SHA,
@@ -599,7 +694,7 @@ def build(
             "battle_lab": practice_receipt,
             "apk_sha256": hash_file(final),
             "manifest_sha256": hash_file(manifest),
-            "video_zip_sha256": hash_file(out / "client-videos-24.zip"),
+            "video_zip_sha256": hash_file(video),
         }
         (out / "build-receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         for name in ("dispatch.apk", "game.apk", "unsigned.apk", "aligned.apk"):

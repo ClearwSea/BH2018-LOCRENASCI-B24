@@ -88,11 +88,34 @@ class Handler(socketserver.StreamRequestHandler):
                         body = encode("GetMainDataRsp", main)
                     self.last_scoin = balance
             self.wfile.write(frame(command, body, version, uid))
+            if getattr(self, 'abi_token', None) and self.player_uid:
+                import time
+                if command in (11, 63):
+                    self.abi_seen.add(command)
+                    if len(self.abi_seen) == 2 and self.abi_ready is None:
+                        self.abi_ready = time.monotonic()
+                elif command == 1 and self.abi_ready and time.monotonic() - self.abi_ready >= 10:
+                    try:
+                        (self.abi_dir / 'abi.live').write_text(self.abi_token, 'ascii')
+                    except OSError:
+                        pass
+                    self.abi_token = None
             return body
 
     def handle(self):
         accounts = self.server.accounts
         authenticated_uid = 0
+        from pathlib import Path
+        self.abi_token = None
+        self.abi_seen = set()
+        self.abi_ready = None
+        path = getattr(accounts.state, 'path', None)
+        if path and Path(path).name == 'account.json' and Path(path).parent.name == 'save':
+            self.abi_dir = Path(path).parent.parent
+            try:
+                self.abi_token = (self.abi_dir / 'abi.pending').read_text('ascii')
+            except (OSError, UnicodeError):
+                pass
         try:
             while packet := read_frame(self.rfile):
                 cmd, version, uid, payload = packet
@@ -129,8 +152,18 @@ class Handler(socketserver.StreamRequestHandler):
                                 return
                             packets = accounts.state.dispatch_module(self.server.router, cmd, payload, self.server.module_context)
                     except Exception:
-                        logging.exception("OPEN module request failed cmd_id=%d; no response or commit", cmd)
-                        continue
+                        if cmd in (121, 123, 334, 336, 338):
+                            logging.exception("Sign-in transaction failed cmd_id=%d", cmd)
+                            packets = modes_social.signin_error(cmd, payload)
+                        elif cmd in (114, 203, 288):
+                            logging.exception("Reward transaction failed cmd_id=%d", cmd)
+                            packets = economy_gacha.reward_error(cmd, payload)
+                        elif cmd in (41, 43, 45):
+                            logging.exception("Stage transaction failed cmd_id=%d", cmd)
+                            packets = [(cmd + 1, b'\x08\x01')]
+                        else:
+                            logging.exception("OPEN module request failed cmd_id=%d; no response or commit", cmd)
+                            continue
                     for response, body in packets:
                         body = self.send_packet(response, body, version, self.player_uid)
                         logging.info("TCP module rsp cmd_id=%d bytes=%d", response, len(body))
@@ -221,6 +254,8 @@ class GameServer(socketserver.ThreadingTCPServer):
 
 
 def create_game(port, accounts, module_context=None):
+    if (module_context or {}).get('stage_config'):
+        battle_stage.recover_interrupted_stage(accounts.state)
     server = GameServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
     server.accounts = accounts

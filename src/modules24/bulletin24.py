@@ -52,7 +52,7 @@ UPDATE_CONTENT_V011 = (
 )
 
 UPDATE_CONTENT_V012 = (
-    '<color=#FF4040FF>当前版本为B24-V0.1.2</color>。此版本由独立打包器进行构建，并未同整包进行完善验收，遇见BUG是正常情况，请提交issue反馈\n'
+    '<color=#FF4040FF>该公告面向V0.1.2</color>。此版本由独立打包器进行构建，并未同整包进行完善验收，遇见BUG是正常情况，请提交issue反馈\n'
     '\n'
     '<color=#00C3FFFF>本次修复与改进</color>\n'
     '1.\u00a0<color=#FF4040FF>修复</color> <b>家园基地与宿舍升级异常</b>，解决基地设施满级仍显示未解锁及宿舍设备前置等级校验异常问题，优化了宿舍升级体验。\n'
@@ -67,6 +67,26 @@ UPDATE_CONTENT_V012 = (
     '\n'
     '<color=#00C3FFFF>问题反馈</color>\n'
     '如遇异常，请提交issue，并尽可能提供游戏包版本、手机型号、操作步骤、使用角色及报错截图；涉及存档的问题，请同时保留并上传出错时的存档，方便复现与排查，感谢。\n'
+    '\n'
+    '——来自 <color=#00C3FFFF>GITHUB/ClearwSea</color>\n'
+    '鸣谢 Hssssssssi，以及各位AI。'
+)
+
+UPDATE_CONTENT_V020 = (
+    '<color=#FF4040FF>当前版本为V0.2.0</color>。此版本由独立打包器进行构建，并未同整包进行完善验收，遇见BUG是正常情况，请提交issue反馈\n'
+    '\n'
+    '<color=#00C3FFFF>本次修复与改进</color>\n'
+    '1.\u00a0<color=#FF4040FF>新增</color><b>X86架构模拟器支持（实验性）</b>，\n目标模拟器版本：<color=#00C3FFFF>雷电模拟器9.5.39.0（Android9）</color>\n'
+    '2.\u00a0<color=#FF4040FF>尝试</color>在启动时会进行<b>兼容性检查</b>，确保安装了对应架构版本\n'
+    '3.\u00a0<color=#FF4040FF>尝试修复</color><b>签到领取卡死问题</b>，\n解决部分奖励达到持有上限时无法完成签到的问题。\n'
+    '4.\u00a0<color=#FF4040FF>尝试修复</color><b>关卡奖励与进度异常</b>，\n修复部分关卡首次通关时碎片漏发的问题，改善关卡中断后的进度恢复。\n'
+    '5.\u00a0<color=#FF4040FF>尝试修复</color><b>本地充值与补给异常</b>，\n解决本地模拟充值重复发放水晶及充值后十回补给一直转圈的问题。\n'
+    '\n'
+    '<color=#00C3FFFF>更新提示</color>\n'
+    '本次更新新增 32 位 x86 模拟器实验支持，请根据设备选择对应架构的客户端；覆盖安装前，请先在启动页导出当前存档并妥善保管。\n'
+    '\n'
+    '<color=#00C3FFFF>问题反馈</color>\n'
+    '如遇异常，请提交issue，并尽可能提供启动页完整版本号、手机型号或模拟器版本、Android 版本、操作步骤、使用角色及报错截图；涉及存档的问题，请同时保留并上传出错时的存档，方便复现与排查，感谢。\n'
     '\n'
     '——来自 <color=#00C3FFFF>GITHUB/ClearwSea</color>\n'
     '鸣谢 Hssssssssi，以及各位AI。'
@@ -104,6 +124,7 @@ def response(values, image_paths=None):
     # Keep V2.4 offline guide (weight=1000) permanently above update notices (weight=100);
     # the native client elevates unread notices above read ones automatically.
     rows = [row(201801 + kind, kind, 1000, 'V2.4离线版说明', CONTENT, 'announcement', now) for kind in (0, 1)]
+    rows += [row(201841 + kind, kind, 103, '更新公告V0.2.0', UPDATE_CONTENT_V020, 'update', now) for kind in (0, 1)]
     rows += [row(201831 + kind, kind, 102, '更新公告V0.1.2', UPDATE_CONTENT_V012, 'update', now) for kind in (0, 1)]
     rows += [row(201821 + kind, kind, 101, '更新公告V0.1.1', UPDATE_CONTENT_V011, 'update', now) for kind in (0, 1)]
     rows += [row(201811 + kind, kind, 100, '更新公告V0.1.0', UPDATE_CONTENT_V010, 'update', now) for kind in (0, 1)]

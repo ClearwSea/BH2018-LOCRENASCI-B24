@@ -44,6 +44,58 @@ def single_displayable_price(row):
 def _u(tag, value): return varint(tag << 3) + varint(value)
 def _msg(tag, value): return varint(tag << 3 | 2) + varint(len(value)) + value
 
+def split_inventory_reward(state, reward, ctx):
+    """Reserve available space once, including repeated entries in the same reward."""
+    materials = ctx.get('shop_materials', {})
+    balances = {}
+    slots = max(0, state['main'].get('equipment_size_limit', 0)
+                - len(state.get('weapon_list', ())) - len(state.get('stigmata_list', ())))
+    items, deferred = [], []
+    for identity, level, count in reward.get('items', ()):
+        if type(count) is not int or count <= 0:
+            raise ValueError('invalid reward item count')
+        deliver = count
+        if identity in materials:
+            if identity not in balances:
+                balances[identity] = next((row['num'] for row in state['material_list']
+                                           if row['id'] == identity), 0)
+            space = int(materials[identity]['quantityLimit']) - balances[identity]
+            deliver = min(count, max(0, space))
+            balances[identity] += deliver
+        elif identity in ctx.get('gacha_avatar_fragments', {}):
+            aid = int(ctx['gacha_avatar_fragments'][identity]['avatarID'])
+            if identity not in balances:
+                balances[identity] = next((a.get('fragment', 0) for a in state['avatar_list']
+                                           if a['avatar_id'] == aid), 0)
+            space = int(ctx['gacha_fragment_rows'][identity]['quantityLimit']) - balances[identity]
+            deliver = min(count, max(0, space))
+            balances[identity] += deliver
+        elif identity in ctx.get('shop_weapons', {}) or identity in ctx.get('shop_stigmata', {}):
+            deliver = min(count, slots)
+            slots -= deliver
+        if deliver:
+            items.append((identity, level, deliver))
+        if count > deliver:
+            deferred.append([identity, level, count - deliver])
+    gold = reward.get('scoin', 0)
+    excess = max(0, gold - (business_clock24.SCOIN_LIMIT - state['main'].get('scoin', 0)))
+    return {**reward, 'items': items, 'scoin': gold - excess}, deferred, excess
+
+
+def defer_inventory(state, deferred, excess=0):
+    # Keep the original save key so existing sign-in balances remain payable.
+    if deferred or excess:
+        pending = state.setdefault('signin_pending', {'items': [], 'scoin': 0})
+        pending['scoin'] += excess
+        for identity, level, count in deferred:
+            for entry in pending['items']:
+                if entry[:2] == [identity, level]:
+                    entry[2] += count
+                    break
+            else:
+                pending['items'].append([identity, level, count])
+
+
 def load(path):
     with Path(path).open('rb') as f:
         if hashlib.file_digest(f, 'sha256').hexdigest() != DONOR_SHA:
@@ -212,6 +264,7 @@ def load(path):
         synchronize(state)
 
     def grant(state, configured, *, synchronize=True):
+        from modules24.economy_gacha import InventoryFull
         main = state['main']
         previous_level = main['level']
         level, exp = main['level'], main.get('exp', 0) + configured['exp']
@@ -274,7 +327,7 @@ def load(path):
                     raise ValueError('invalid furniture quantity')
                 limit = int(furniture[identity].get('KeepLimit') or 0)
                 if limit and current + count > limit:
-                    raise ValueError('furniture limit exceeded')
+                    raise InventoryFull('furniture limit exceeded')
                 depot[key] = current + count
                 dorm = state['dormitory']
                 for field in ('furniture_id_list', 'has_unlock_furniture_id_list'):
@@ -285,11 +338,11 @@ def load(path):
                 if len(existing) > 1: raise ValueError('duplicate material')
                 item = existing[0] if existing else {'id':identity, 'num':0}
                 item['num'] += count
-                if item['num'] > int(materials[identity]['quantityLimit']): raise ValueError('material limit exceeded')
+                if item['num'] > int(materials[identity]['quantityLimit']): raise InventoryFull('material limit exceeded')
                 if not existing: state[target].append(item)
             else:
                 if len(state['weapon_list']) + len(state['stigmata_list']) + count > main['equipment_size_limit']:
-                    raise ValueError('equipment capacity exceeded')
+                    raise InventoryFull('equipment capacity exceeded')
                 table = weapons if target == 'weapon_list' else stigmata
                 item_level = item_level or 1
                 if item_level > int(table[identity]['maxLv']): raise ValueError('invalid equipment level')

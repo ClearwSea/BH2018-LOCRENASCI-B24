@@ -6,16 +6,16 @@
 [简体中文](README.md) | English
 
   <p>
-    <img src="https://img.shields.io/badge/platform-Android%20ARM32-007ec6" alt="Platform">
+    <img src="https://img.shields.io/badge/platform-Android%20ARM32%20%2B%20x86-007ec6" alt="Platform">
     <img src="https://img.shields.io/badge/runtime-Python-3776ab" alt="Runtime">
-    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases"><img src="https://img.shields.io/github/v/release/ClearwSea/BH2018-LOCRENASCI-B24" alt="Latest Release"></a>
-    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases"><img src="https://img.shields.io/github/downloads/ClearwSea/BH2018-LOCRENASCI-B24/total" alt="Total Downloads"></a>
+    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest"><img src="https://img.shields.io/github/v/release/ClearwSea/BH2018-LOCRENASCI-B24" alt="Latest Release"></a>
+    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest"><img src="https://img.shields.io/github/downloads/ClearwSea/BH2018-LOCRENASCI-B24/total" alt="Total Downloads"></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/ClearwSea/BH2018-LOCRENASCI-B24" alt="License"></a>
   </p>
 
   <p>
-    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases">📥 Download Main Package</a> ·
-    <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases">🧱 Download Universal Base</a> ·
+    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest">📥 Download Main Package</a> ·
+    <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest">🧱 Download Universal Base</a> ·
     <a href="#quick-start">🚀 Quick Start</a> ·
     <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.en.md">🤖 Agent Guide</a>
   </p>
@@ -37,26 +37,43 @@
 
 > [!NOTE]
 > - **AI / LLM / Agent Entry**: Please read the [Universal Agent Guide (English)](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.en.md) ([简体中文](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.md)) first. Always confirm with the user which version they want to play and which files they already have.
-> - Original game clients and official assets are **not** included in this repository. Supplemental resources (`BH2018-LOCRENASCI-B24-Supplements-v0.1.2.zip`) are provided separately in Releases and are excluded from the MIT license. See [NOTICE.md](NOTICE.md).
+> - Supply the original clients and PC assets separately. The supplemental ZIP on the B24 release page is outside the MIT license. See [NOTICE.md](NOTICE.md).
 
 ## Overview
 
-**BH2018-LOC-RENASCI-B24** provides an offline local-server implementation for Honkai Impact 3rd SEA Android V2.4 (2018), including a self-written Python local server, build-time Unity asset synthesis (`baked24.unity3d` / `DataVersion.unity3d`), native Android launcher, built-in Save Editor, and in-game GM overlay.
+Build an offline Android client for the 2018 SEA 2.4 game. The game and its Python server run on the same device. Choose **A32** for phones or **X86** for compatible emulators (experimental). The launcher checks compatibility and supports save import, export and editing. In-game GM can find materials by name or ID. Gameplay includes stigmata refinement and enhancement, base and dorm management, the training room, Abyss, Memorial Arena and Sakura Samsara adventures and weekly scoring.
 
 ## Quick Start
 
-1. Download the universal Windows x64 builder base from [BH-LOCRENASCI-Builder Releases](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases) (`BH-LOCRENASCI-Builder-Base-Windows-x64.zip`) and extract it to a short path (e.g., `C:\BH3Builder`).
-2. Download `BH2018-LOCRENASCI-B24-Builder-Main-v0.1.2.zip` and `BH2018-LOCRENASCI-B24-Supplements-v0.1.2.zip` from [BH2018-LOCRENASCI-B24 Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases).
-3. Launch `构建器.exe`, import the 2018 main package ZIP, then select your inputs:
+1. Check the minimum builder requirement in the [latest B24 release](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest). Download `BH-LOCRENASCI-Builder-Base-Windows-x64.zip` from the [latest builder release](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest) and extract it to a short path such as `C:\BH3Builder`.
+2. Get `B24-Builder-Main-*.zip` and `BH2018-LOCRENASCI-B24-Supplements-*.zip` from the [latest B24 release](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest). Verify each ZIP against the corresponding release’s `SHA256SUMS.txt`. Main and supplement versions can differ. Reuse the supplement if its hash matches.
+3. Run `构建器.exe`, click **导入构建主包** to import the main ZIP, then **打开构建界面**. Select the four inputs below.
 
 | Required Input | Purpose |
 | --- | --- |
 | **SEA 2.4 Client (XAPK)** | Base Android V2.4 client, OBB, and native libraries |
 | **CN Trial 2.4 Client (APK)** | Supplies Chinese localization and build-time data synthesis |
-| **7.x PC Windows `StreamingAssets`** | Direct folder containing `Audio/` and `Video/` for voice & CG transcoding |
-| **Supplemental Pack (`BH2018-LOCRENASCI-B24-Supplements-v0.1.2.zip`)** | Supplemental UI images and legacy CGs (excluded from MIT license) |
+| **7.x PC Windows `StreamingAssets`** | Select the folder directly containing `Video/` for CG conversion |
+| **Supplemental ZIP** | Select the downloaded supplement for additional images and CGs |
 
-4. Build to produce `崩坏3·2018 独立版.apk` and `client-videos-24.zip`. Install the APK on a compatible **ARM32** Android device, pick the **same-build** `client-videos-24.zip` in the launcher, create or import a save in the built-in Save Editor, and log in offline.
+## Choose a build target
+
+| Builder option | CLI argument | APK output |
+| --- | --- | --- |
+| A32 手机 (phone) | `--abi armeabi-v7a` (default) | `崩坏3·2018 独立版.apk` |
+| X86 模拟器 (experimental) | `--abi x86` | `B24-X86.apk` |
+| 全部构建 (both) | `--abi all` | `B24-A32.apk` and `B24-X86.apk` |
+
+Both APKs share one `client-videos-24.zip` containing the OBB and CGs. Check `build-receipt.json` for the result of each build. For CLI help, run `python -m packager24 --help` with the builder dependencies and `src/` on the Python import path. Set `--keys-dir` to a persistent folder to reuse automatic signing keys. The CLI defaults to `_keys/` inside the output directory. The GUI uses `user-data/keys/` under the builder base.
+
+## Install and update
+
+1. Choose A32 for phones with 32-bit ARM support or working system translation. X86 requires an emulator that runs 32-bit x86 apps. Tested on Android 9 with a Sony SOV36 and LDPlayer 9.5.39.0. Smoke tests covered upgrades, existing saves, notices, equipment lists and GM search. Other environments and gameplay may vary.
+2. Before upgrading or switching builds, export the save outside the app and keep the original signing key. Back up and migrate `user-data/` when replacing the builder. Rebuild and install the APK to update the game.
+3. Check the launcher’s `[A32]` or `[X86]` label. If compatibility warnings appear, verify the selected build before proceeding. Keep your save and avoid uninstalling or clearing app data.
+4. On first launch, import the **same-build** `client-videos-24.zip` without extracting it. Create or import a save in the Save Editor and log in offline. If LDPlayer shows phone verification, confirm, deny the Android phone permission, then confirm the in-game prompt.
+
+[Report issues](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/issues) with the full launcher version and architecture, device or emulator version, Android version, reproduction steps and screenshots.
 
 ## License
 

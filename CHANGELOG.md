@@ -1,5 +1,18 @@
 # Changelog
 
+[最新发布与下载](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest) · [Latest release and downloads](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest)
+
+## [B24-V0.2.3](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/tag/v0.2.3) (2026-12-15)
+
+- 尝试修复词缀强化卡死、装备列表跳动、体力恢复与战斗复活问题，完善道具使用和装备操作。
+- 补齐部分基地解锁与宿舍交互，调整关卡奖励、补给记录、深渊结算和樱色轮回冒险及周评价。GM 支持按材料原名或编号搜索。
+- Addressed affix enhancement freezes, equipment list jumps, stamina recovery and revival. Improved item use, equipment actions, base unlocks, dorm interactions, rewards, supply history, Abyss settlement and Sakura Samsara adventures and weekly scores. GM can search by material name or ID.
+
+## [B24-V0.2.0](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/tag/v0.2.0) (2026-12-14)
+
+- 新增实验性 X86 模拟器支持、双架构构建和启动兼容性提示。尝试修复签到、关卡奖励与进度、本地充值和补给异常。
+- Added experimental x86 emulator support, dual builds and startup compatibility notices. Addressed sign-in, stage rewards and progress, local recharge and supply issues.
+
 ## B24-V0.1.2 (2026-12-13)
 - **家园基地与宿舍升级修复**：解决基地设施满级仍显示未解锁及宿舍设备前置等级校验异常问题，优化离线游玩下的宿舍升级体验。
 - **无尽深渊卡层修复**：修复通关一层后无法继续挑战的异常，优化部分深渊挑战游玩体验。

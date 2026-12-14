@@ -6,16 +6,16 @@
 简体中文 | [English](README_ENG.md)
 
   <p>
-    <img src="https://img.shields.io/badge/platform-Android%20ARM32-007ec6" alt="Platform">
+    <img src="https://img.shields.io/badge/platform-Android%20ARM32%20%2B%20x86-007ec6" alt="Platform">
     <img src="https://img.shields.io/badge/runtime-Python-3776ab" alt="Runtime">
-    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases"><img src="https://img.shields.io/github/v/release/ClearwSea/BH2018-LOCRENASCI-B24" alt="Latest Release"></a>
-    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases"><img src="https://img.shields.io/github/downloads/ClearwSea/BH2018-LOCRENASCI-B24/total" alt="Total Downloads"></a>
+    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest"><img src="https://img.shields.io/github/v/release/ClearwSea/BH2018-LOCRENASCI-B24" alt="Latest Release"></a>
+    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest"><img src="https://img.shields.io/github/downloads/ClearwSea/BH2018-LOCRENASCI-B24/total" alt="Total Downloads"></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/ClearwSea/BH2018-LOCRENASCI-B24" alt="License"></a>
   </p>
 
   <p>
-    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases">📥 下载构建主包</a> ·
-    <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases">🧱 下载通用底座</a> ·
+    <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest">📥 下载构建主包</a> ·
+    <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest">🧱 下载通用底座</a> ·
     <a href="#-选择使用方式">🚀 快速上手</a> ·
     <a href="#-windows-构建器首次使用与更新">🛠️ 构建说明</a> ·
     <a href="#-详细参考源码导航与实测列表">📖 文档与源码</a> ·
@@ -51,21 +51,22 @@
 
 ## BH2018-LOC-RENASCI-B24 是什么
 
-**BH2018-LOCRENASCI-B24** 是面向 Android 2.4（2018 年版本）的本地离线运行与兼容适配源码项目。仓库提供本项目自行用 **Python 编写的本地服务端**、构建期客户端数据合成与汉化适配、ARM32 客户端原生补丁、外置视频转换脚本以及 Android 宿主启动组件。
+**BH2018-LOCRENASCI-B24** 面向《崩坏3》2018 年东南亚服 Android 2.4 客户端。你可以在 Windows 上构建手机用的 **A32** 版或模拟器用的 **X86** 版（实验性）。游戏和内置 Python 本地服务都在 Android 设备上运行。
 
-本项目采用 **总仓底座 + 版本构建主包** 分离架构：通用 Windows 离线打包器底座位于 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder)，本仓库提供 2018（V2.4）版本的构建主包与全部自有源码，可从 [Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases) 下载主包 ZIP 后直接导入底座使用。版本变更见 [更新日志](CHANGELOG.md)。
+本项目采用 **总仓底座 + 版本构建主包** 分离架构：通用 Windows 离线打包器底座位于 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder)，本仓库提供 2018（V2.4）版本的构建主包与全部自有源码，可从 [Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest) 下载主包 ZIP 后直接导入底座使用。版本变更见 [更新日志](CHANGELOG.md)。
 
 > [!NOTE]
 > - **AI / LLM / Agent 入口**：如果你是 AI/LLM/Agent，请先阅读总仓的 [Agent 使用说明：构建与游玩（通用版）](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.md)（[English](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.en.md)），先与用户确认目标版本与已有材料。
-> - 本项目主要采用 **VIBECODING** 方式开发。由独立打包器构建，并未同整包进行完善验收，遇见 BUG 属正常情况，欢迎提交 issue 反馈或直接阅读、验证和改进代码。
-> - 仓库内项目不代表最新开发进度；开发者可在此基础上自行扩展与分支。
+> - 项目主要采用 **VIBECODING** 方式开发。实测范围见下方设备列表，部分玩法仍在完善。
+> - 遇到异常请[提交 Issue](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/issues)，附启动页完整版本号（含架构）、设备或模拟器版本、Android 版本、复现步骤和截图。
 
 ## ✨ 核心能力
 
 - **Python 本地服务端（2.4 协议）**：自写本地登录、Dispatch、舰桥、女武神/装备/圣痕、主线/编年史/开放世界、深渊/记忆战场、神之键、补给、活动与公告等核心业务模块（`src/modules24/`）。
 - **构建期现场资源适配**：构建时直接从用户提供的**国服体验版 2.4** 与 **东南亚服 2.4** 客户端提取并现场合成本地数据
-- **Android 宿主与内置工具**：提供原生启动控制台、ARM32 Python（Chaquopy）承载层、内置存档编辑与模板生成、存档导入/导出、本地深渊/战场/活动控制与游戏内 GM 调试能力。
-- **双模式构建器**：支持 Windows 图形界面（launch_gui.py / 构建器.exe）与命令行（python -m packager），依次完成表单恢复、项目规则应用、兼容补丁、资源转换与 APK 组装
+- **Android 启动页与内置工具**：检查架构兼容性，支持存档编辑、导入和导出，可调整本地深渊、战场与活动。游戏内 GM 支持按材料原名或编号搜索。
+- **玩法与养成**：支持圣痕词缀洗炼和强化、基地与宿舍、虚拟训练场，以及樱色轮回的冒险委托、采集、料理、伙伴培养和周评价。
+- **图形界面与命令行**：可选择「A32 手机」「X86 模拟器」或「全部构建」。两种架构使用同一套输入材料。
 - **通用底座多版本共存**：通过 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder) 底座导入 `BH2018-LOCRENASCI-B24` 主包，可与 2017（V1.9）主包在同一底座中共存、自由切换与回退，配置与密钥相互隔离。
 
 ## ⚠️ 重要说明与前提边界
@@ -91,8 +92,8 @@
 
 | 方式 | 从哪里开始 |
 | --- | --- |
-| **使用 Windows 图形构建器（推荐）** | 从 [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases) 下载通用底座，再从本仓 [Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases) 下载 `BH2018-LOCRENASCI-B24` 构建主包导入构建 |
-| **使用命令行构建** | 在底座 Python 环境下执行 `python -m packager24 --sea-xapk ... --donor-apk ... --resources7x ... --supplements ... --tools-dir ... --output-dir ...` |
+| **Windows 图形构建器（推荐）** | 下载[最新通用底座](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest)和 [B24 最新发布](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest)中的构建主包、补充资源包。先核对发布页的底座要求。 |
+| **命令行构建** | 在支持底座依赖且可导入 `src/` 下模块的 Python 环境运行 `python -m packager24 --help`。架构和签名选项见下文。 |
 | **自行阅读、修改与扩展源码** | 浏览 `src/modules24/`、`src/packager24/` 与 `src/probe/`，运行 `python -m unittest discover -s tests -v`（离线反汇编相关扩展自测需安装 `capstone`） |
 
 ## 🧱 Windows 构建器：首次使用与更新
@@ -101,13 +102,13 @@
 
 | 文件 | 来源 | 用途与更新方式 |
 | --- | --- | --- |
-| `BH-LOCRENASCI-Builder-Base-Windows-x64.zip` | [BH-LOCRENASCI-Builder](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases) | **通用底座**：宿主入口、Python、Android SDK/JDK、FFmpeg/Zig 等离线工具链；仅在工具链变更时更新 |
-| `BH2018-LOCRENASCI-B24-Builder-Main-v<版本>.zip` | [本仓 Releases](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases) | **2018（V2.4）构建主包**：本版本构建界面、服务端、补丁与规则源码；通过底座导入，可与 2017 主包共存切换 |
-| `BH2018-LOCRENASCI-B24-Supplements-v<版本>.zip` | 独立配套补充包（非开源） | **补充资源包**：配套外围图片与 16 段补充 CG，按 `supplements.json` 清单校验加载（格式见 [补充资源说明](assets/README.md)） |
-| `崩坏3·2018 独立版.apk` + `client-videos-24.zip` | 本地构建生成 | **最终成品**：安装 APK 后在启动页导入同次生成的 `client-videos-24.zip` 即可进入游戏 |
+| `BH-LOCRENASCI-Builder-Base-Windows-x64.zip` | [通用底座最新发布](https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest) | 解压后运行 `构建器.exe`。已有底座须满足 B24 发布页的最低要求。 |
+| `B24-Builder-Main-*.zip` | [B24 最新发布](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest) | 导入底座，提供构建界面、服务端、补丁与规则。 |
+| `BH2018-LOCRENASCI-B24-Supplements-*.zip` | [B24 最新发布](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest) | 在构建界面选择，包含配套图片和补充 CG。详见[资源说明](assets/README.md)。 |
+| `SHA256SUMS.txt` | 各自发布页 | 用对应仓库的校验表核对 ZIP。主包与补充包可使用不同版本号，已有补充包的哈希一致即可复用。 |
 
-- **首次使用**：将通用底座解压到较短路径（如 `C:\BH3Builder`）→ 运行 `构建器.exe` → 点击「导入构建主包」选择 `BH2018-LOCRENASCI-B24-Builder-Main-v0.1.2.zip` → 点击「打开构建界面」→ 选择下方 4 项输入并开始构建。
-- **后续更新与回退**：保留同一底座，直接导入新版主包 ZIP；底座会自动校验文件完整性与工具链兼容性，并支持一键切回上一版本或切换至 2017 主包。
+- **首次使用**：将底座解压到短路径（如 `C:\BH3Builder`），运行 `构建器.exe`，点击「导入构建主包」，选择 B24 主包 ZIP，再点击「打开构建界面」。
+- **更新与回退**：可在兼容的底座中切换主包或恢复上一版。更换底座时先备份并迁移 `user-data/`。更新电脑上的构建器后，还需重新构建 APK 并在设备上覆盖安装。
 
 ## 📦 准备材料与生成运行
 
@@ -115,12 +116,29 @@
 
 | 输入项 | 说明与用途 |
 | --- | --- |
-| **1. SEA 2.4 客户端（XAPK）** | 游戏包体、OBB 资源与 ARM32 原生库基底 |
+| **1. SEA 2.4 客户端（XAPK）** | 提供游戏包体、OBB 数据与对应架构的原生库 |
 | **2. 体验版 2.4（APK）** | 非完整 2.4 客户端，仅用于提取中文文本、数据表与构建期合成 `baked24.unity3d` / `DataVersion.unity3d` |
 | **3. 7.x PC Windows 资源目录** | 提供 89 段 CG 视频来源；选择直接包含 `Video/` 的 `StreamingAssets` 目录 |
 | **4. 独立补充资源 ZIP（`BH2018-LOCRENASCI-B24-Supplements`）** | 提供配套图片与 16 段补充 CG，格式与清单要求见 [assets/README.md](assets/README.md) |
 
-**应用生成与运行**：构建完成后在输出目录得到 `崩坏3·2018 独立版.apk`、`client-videos-24.zip`、`client-resources.json` 与 `build-receipt.json`。安装 APK 后，在启动页导入同次构建的 `client-videos-24.zip`，新建或导入存档即可启动游戏。游戏和 Python 运行时均为 **ARM32**。
+### 选择构建目标
+
+| 界面选项 | 命令行参数 | 输出目录中的 APK |
+| --- | --- | --- |
+| A32 手机 | `--abi armeabi-v7a`（默认） | `崩坏3·2018 独立版.apk` |
+| X86 模拟器（实验性） | `--abi x86` | `B24-X86.apk` |
+| 全部构建 | `--abi all` | `B24-A32.apk` 和 `B24-X86.apk` |
+
+「全部构建」的两个 APK 共用同次生成的 `client-videos-24.zip`（含主游戏 OBB 和 CG）。根目录的 `build-receipt.json` 汇总两个目标的结果，分架构回执和资源清单分别在 `A32/`、`X86/` 下。
+
+命令行构建时指定新的空输出目录。若使用自动签名，请用 `--keys-dir` 指向固定的密钥目录。省略时密钥默认保存在本次输出目录的 `_keys/` 下。沿用图形界面的密钥时指定底座的 `user-data/keys/`。
+
+### 安装与首次启动
+
+1. 手机需支持 32 位 ARM 应用或具备可用的系统转译层。模拟器请选择支持 **32 位 x86** 的环境。把对应 APK 和同次生成的 `client-videos-24.zip` 传到设备。
+2. 安装后核对启动页的 `[A32]` 或 `[X86]` 标识。若出现架构不匹配提示，先导出存档再换包，勿直接卸载或清除数据。系统也可能在安装阶段拒绝不兼容的 APK。
+3. 首次使用时在启动页导入 `client-videos-24.zip`，无需解压。通过「存档编辑」新建存档或导入已有存档，再开始游戏。
+4. 雷电模拟器如出现「手机验证」，点击「确定」，在系统电话权限弹窗选择「拒绝」，再点击游戏提示中的「确定」。
 
 ## 📚 详细参考、源码导航与实测列表
 
@@ -135,18 +153,19 @@
 | `src/rules/`、`src/fixtures/` | 视频清单规则、纯文本/JSON 桥接配置（不含任何 `.unity3d` 二进制） |
 | `src/build_*.py`、`src/client_patches24.py` | Dispatch / 原生库 / 客户端兼容补丁与独立 APK 组装逻辑 |
 | `launch_gui.py` | 图形构建器启动入口 |
-| `tests/` | 开源边界、协议业务、神之键/头像/弹窗修复与补充包清单隔离单测 |
+| `tests/` | 构建与双架构检查、服务端业务、装备、宿舍、深渊及开放世界等回归测试 |
 
 </details>
 
 <details>
 <summary>📱 已实测设备列表（点击展开）</summary>
 
-以下设备由维护者实际安装并运行测试，供参考；未列出的设备不保证相同表现。
+以下为实测环境，版本号仅用于复现。发布前最简回归包括覆盖安装、原存档登录、公告、装备滚动切换和 GM 编号搜索。测试未覆盖所有玩法和设备。
 
-| 设备 | 系统环境 | SoC | RAM |
-| --- | --- | --- | --- |
-| SONY SOV36 | Android 9（官方类原生） | Snapdragon 835 | 4 GB |
+| 环境 | 系统 | 构建目标 |
+| --- | --- | --- |
+| SONY SOV36（Snapdragon 835，4 GB） | Android 9 | A32 手机 |
+| 雷电模拟器 9.5.39.0 | Android 9 | X86 模拟器（实验性） |
 
 </details>
 

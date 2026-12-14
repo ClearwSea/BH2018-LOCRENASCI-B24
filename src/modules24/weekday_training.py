@@ -83,6 +83,8 @@ def _is_open(activity, identity, runtime, day_of_week):
 
 
 def snapshot(state, req_bytes, ctx):
+    from modules24.progress24 import rollover
+    rollover(state,ctx)
     list(iter_fields(req_bytes))
     catalog = ctx['weekday_catalog']
     now, day, weekday, start, end = _clock(ctx)
@@ -98,6 +100,19 @@ def snapshot(state, req_bytes, ctx):
         if str(identity) in runtime.get('opened', {}):
             item += _u(13, runtime['opened'][str(identity)])
         body += _msg(2, item)
+    # Keep previously played single-player archives visible without enabling raid schedules.
+    played = {r['id'] for r in state['stage_list'] if r.get('is_done')}
+    for identity,target in ctx.get('activity_targets',{}).items():
+        row = ctx['activity_rows'].get(identity)
+        if not row or target['canReset']!='0' or state['main']['level']<int(row['minPlayerLevel']):
+            continue
+        levels = [int(s) for s in row['levelIDList'].split(',') if s and int(s)]
+        if not played.intersection(levels):
+            continue
+        item = _u(1,identity)+b''.join(_u(2,s) for s in levels)
+        item += _u(4,start)+_u(5,end)+_u(6,end)+_u(12,start)
+        item += b''.join(_u(11,n) for n in state.get('activity_chests',{}).get(str(identity),[]))
+        body += _msg(2,item)
     return [(126, body + _u(3, 1) + _u(4, 0))]
 
 
@@ -112,6 +127,8 @@ def _request(raw):
 
 
 def _change(state, raw, ctx, opening):
+    from modules24.progress24 import rollover
+    rollover(state,ctx)
     values = _request(raw)
     cmd = 635 if opening else 260
     identity, count = values.get(1, 0), 1 if opening else values.get(2, 0)
@@ -180,6 +197,8 @@ def record_win(state, stage_id, ctx):
     identity = ctx['weekday_catalog']['stages'].get(stage_id)
     if identity is None:
         return
+    from modules24.progress24 import rollover
+    rollover(state,ctx)
     _, day, _, _, _ = _clock(ctx)
     runtime = _runtime(state, day, True)
     key = str(identity)

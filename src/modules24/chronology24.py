@@ -58,6 +58,10 @@ def snapshot(state, raw, ctx):
     captain_level = state['main']['level']
     body += b''.join(_u(4, cid) for cid, row in sorted(cat['chapters'].items())
                      if int(row['isNeedKey']) and captain_level >= int(row['minPlayerLevel']))
+    story = state.get('extra_progress',{})
+    body += _u(3,int(story.get('dynamic',False))) + _u(6,int(story.get('enhance',False)))
+    body += b''.join(_u(5,i) for i in story.get('lines',[]))
+    body += b''.join(_u(7,i) for i in story.get('enhanced_acts',[]))
     return [(232, body)]
 
 

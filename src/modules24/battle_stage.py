@@ -3,7 +3,7 @@ from proto24 import encode, iter_fields, read_varint, varint
 from modules24 import business_clock24
 
 MODULE_NAME = 'battle_stage'
-HANDLED_CMDS = (41, 43, 45, 49, 131, 269, 576)
+HANDLED_CMDS = (41, 43, 45, 49, 106, 108, 131, 269, 576)
 STAGE_TYPES = frozenset((1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 13, 14, 15, 16))
 
 
@@ -222,26 +222,35 @@ def stage_act_difficulty_snapshot(state, catalog):
 
 
 def recover_interrupted_stage(account):
-    """Only a fresh game server can discard an abandoned ordinary battle."""
+    """Release stale battle locks only when starting a fresh server."""
     from copy import deepcopy
     import logging
     with account.lock:
         active = account.data.get('stage_runtime', {}).get('active')
-        if not active or active.get('kind') or 'fingerprint' not in active:
+        ordinary = active and not active.get('kind') and 'fingerprint' in active
+        world = account.data.get('openworld_runtime',{})
+        if not ordinary and not world.get('active') and not world.get('fight'):
             return
         # The entry cost was committed on begin. No settlement or reward is due.
         candidate = deepcopy(account.data)
-        candidate['stage_runtime']['active'] = None
+        if ordinary:
+            candidate['stage_runtime']['active'] = None
+        if world.get('active') or world.get('fight'):
+            saved = candidate['openworld_runtime']
+            saved['active'] = None
+            if saved.get('fight'):
+                saved['fight']['interrupted'] = True
         account._validate(candidate)
         if account.path is not None:
             account._save(candidate)
         account.data = candidate
-        logging.info('Closed interrupted stage %s on server startup', active.get('stage_id'))
+        logging.info('Recovered interrupted stage on server startup')
 
 
 def rollover_story_attempts(state, ctx):
-    """Refresh only hard and nightmare story counters at the shared 04:00 boundary."""
-    daily_ids = getattr(ctx.get('stage_config'), 'daily_story_ids', None)
+    """Refresh story and resettable stage counters at the shared 04:00 boundary."""
+    provider = ctx.get('stage_config')
+    daily_ids = getattr(provider, 'daily_attempt_ids', getattr(provider, 'daily_story_ids', None))
     if not daily_ids:
         return
     today = business_clock24.today(ctx).isoformat()
@@ -454,6 +463,10 @@ def stage_end(state, req_bytes, ctx):
         stage['challenge_index_list'] = sorted(set(stage.get('challenge_index_list', [])) | set(challenges))
         stage['progress'] = config['maxProgress']
         stage['is_done'] = True
+        if ctx.get('dorm_events'):
+            from modules24.dormitory24 import record_dorm_win
+            record_dorm_win(preview, active['avatar_id_list'],
+                            preview['main']['level'] > state['main']['level'], ctx)
         if ctx.get('weekday_catalog') is not None:
             from modules24.weekday_training import record_win
             record_win(preview, stage_id, ctx)
@@ -462,6 +475,15 @@ def stage_end(state, req_bytes, ctx):
     response += b''.join(_message_field(6, b) for b in rewards['challenge_list'])
     response += _uint(7, 0) + _uint(8, stage.get('progress', 0))
     runtime = preview['stage_runtime']
+    if status == 1 and ctx.get('extra_groups'):
+        from modules24.progress24 import record_clear
+        extra = record_clear(preview,ctx,active,config,body_fields)
+        if extra:
+            response += _message_field(19,extra)
+    if status == 1:
+        for key, record in list(runtime.get('client_data',{}).items()):
+            if record['stage_id'] == stage_id:
+                del runtime['client_data'][key]
     runtime['settlements'].append({'digest': digest, 'response': response.hex()})
     runtime['active'] = None
     sync = ctx.get('stage_sync')
@@ -472,6 +494,9 @@ def stage_end(state, req_bytes, ctx):
     if status == 1 and ctx.get('weekday_catalog') is not None and stage_id in ctx['weekday_catalog']['stages']:
         from modules24.weekday_training import snapshot as weekday_snapshot
         packets += weekday_snapshot(preview, b'', ctx)
+    if status == 1 and ctx.get('steps') and config['type'] in (7,13):
+        from modules24.economy_gacha import mission_data
+        packets += mission_data(preview,b'',ctx)
     state.clear(); state.update(preview)
     return [(46, response)] + packets
 
@@ -488,7 +513,85 @@ def buff_effects(state, req_bytes, ctx):
     return [(577, b'\x08\x00')]
 
 
+def reset_attempts(state, raw, ctx):
+    from modules24.economy_gacha import _spend_hcoin
+    def reply(code):
+        return [(109,_uint(1,code))]
+    fields = _fields(raw)
+    if len(fields)!=1 or fields[0][:2]!=(1,0):
+        return reply(5)
+    sid = _scalar(fields,1)
+    cfg = ctx['stage_config'](sid)
+    if not cfg or sid in ctx.get('weekday_catalog',{}).get('stages',{}) or sid == ctx.get('battle_lab_stage_id'):
+        return reply(5)
+    if state.get('stage_runtime',{}).get('active'):
+        return reply(1)
+    rollover_story_attempts(state,ctx)
+    stage = next((s for s in state['stage_list'] if s['id']==sid),None)
+    if not stage or stage.get('enter_times',0)<cfg['enterTimes']:
+        return reply(4)
+    used = stage.get('reset_times',0)
+    if not 0 <= used < cfg['resetTimes']:
+        return reply(3)
+    price = ctx['reset_prices'].get(used+1,{})
+    cost = int(price.get('Type'+str(cfg['resetCostType']),0))
+    if cost<=0:
+        return reply(1)
+    if cfg['resetType']==0 and not cfg['resetCoinID']:
+        main = state['main']
+        if not _spend_hcoin(main,cost):
+            return reply(2)
+        balances = {k:main[k] for k in ('hcoin','free_hcoin','pay_hcoin')}
+        sync = (11,encode('GetMainDataRsp',dict(retcode=0,is_all=False,**balances)))
+    elif cfg['resetType']==1 and cfg['resetCoinID']:
+        item = next((r for r in state['material_list'] if r['id']==cfg['resetCoinID']),None)
+        if not item or item['num']<cost:
+            return reply(6)
+        item['num'] -= cost
+        sync = (27,encode('GetEquipmentDataRsp',dict(retcode=0,is_all=False,
+                          material_list=[encode('Material',item)])))
+    else:
+        return reply(1)
+    stage.update(enter_times=0,reset_times=used+1)
+    update = encode('GetStageDataRsp',dict(retcode=0,is_all=False,stage_list=[encode('Stage',stage)]))
+    return [sync,(42,update)] + reply(0)
+
+
+def revive(state, raw, ctx):
+    """SEA 106. Retry reads the accepted count and must not buy another life."""
+    from modules24.economy_gacha import _spend_hcoin
+    def reply(code, count=0):
+        return [(107, _uint(1, code) + _uint(2, count))]
+    active = state.get('stage_runtime', {}).get('active')
+    if not active or not active.get('stage_id'):
+        return reply(4)
+    fields = _fields(raw)
+    retry = _scalar(fields, 1)
+    if len(fields) > 1 or any(n != 1 for n, _, _ in fields) or retry > 1:
+        return reply(1)
+    used = active.get('revive_times', 0)
+    if retry:
+        return reply(0 if used else 1, used)
+    config = ctx['stage_config'](active['stage_id'])
+    if not config or used >= config.get('reviveTimes', 0):
+        return reply(3, used)
+    prices = ctx.get('revive_prices', {})
+    row = prices.get(min(used + 1, max(prices, default=0)))
+    key = 'Type' + str(config['reviveCostType'])
+    if not row or key not in row:
+        return reply(1, used)
+    cost = int(row[key])
+    main = state['main']
+    if not _spend_hcoin(main, cost):
+        return reply(2, used)
+    active['revive_times'] = used + 1
+    fields = {k: main[k] for k in ('hcoin', 'free_hcoin', 'pay_hcoin')}
+    return [(11, encode('GetMainDataRsp', dict(retcode=0, is_all=False, **fields)))] + reply(0, used+1)
+
+
 def register(registry, helpers):
+    registry[106] = revive
+    registry[108] = reset_attempts
     for cmd, handler in ((41, stage_snapshot), (43, stage_begin), (45, stage_end), (49, update_team), (131, stage_inner_report), (269, update_custom_team), (576, buff_effects)):
         if cmd in registry:
             raise ValueError('duplicate command %s' % cmd)
@@ -523,7 +626,7 @@ def load_compat_stage_provider(apk_path):
         return tables[table].get(identity)
     stages = {}
     scalar_fields = ('unlockPlayerLevel', 'maxProgress', 'staminaCost', 'enterTimes',
-                     'maxAvatarExpReward', 'maxScoinReward')
+                     'maxAvatarExpReward', 'maxScoinReward', 'reviveTimes', 'reviveCostType')
     for row in raw['stagedata_main'] + raw['stagedata_activity']:
         if not _available(row):
             continue
@@ -531,11 +634,15 @@ def load_compat_stage_provider(apk_path):
         if identity in stages:
             raise ValueError(f'duplicate stage id {identity}')
         config = {field: int(row[field]) for field in scalar_fields}
+        for field in ('resetTimes','resetType','resetCoinID','resetCostType'):
+            config[field] = int(row.get(field) or 0)
         config['levelId'] = identity
+        config['tags'] = [int(t) for t in row.get('tag','').split(',') if t.isdigit()]
         config['unlockStarNum'] = int(row['unlockStarNum'])
         config['restrictList'] = [int(x) for x in row['restrictList'].split(',') if x]
         config['type'] = int(row['type'])
         config['difficulty'] = int(row.get('difficulty') or 0)
+        config['actId'] = int(row.get('actId') or 0)
         for field in ('playerExpReward', 'avatarExpReward', 'scoinReward'):
             config[field] = int(row[field])
         config['challengeRewards'] = [int(part.split(':')[1]) for part in row['challengeList'].split(',') if part and part != '0']
@@ -702,5 +809,7 @@ def load_compat_stage_provider(apk_path):
     stage_config.stage_configs = stages
     stage_config.daily_story_ids = frozenset(sid for sid, cfg in stages.items()
                                              if cfg['type'] == 1 and cfg['difficulty'] in (2, 3))
+    stage_config.daily_attempt_ids = stage_config.daily_story_ids | frozenset(
+        sid for sid,cfg in stages.items() if cfg['resetTimes']>0)
     stage_config.chapter_catalog = {'stagedata_main': raw['stagedata_main']}
     return lookup, stage_config, stage_available, stage_plan, stage_settle, stage_preflight

@@ -53,7 +53,10 @@ def test_item3_venture_loop():
 
     island24._handle_dispatch_venture(state, req, None)
     rreq = proto24.encode("GetIslandVentureRewardReq", {"venture_id": 1})
-    rout = island24._handle_get_venture_reward(state, rreq, None)
+    early = island24._handle_get_venture_reward(state, rreq, None)
+    assert proto24.decode("GetIslandVentureRewardRsp", dict(early)[176])["retcode"] != 0
+    end = next(x["end_time"] for x in state["island_ventures"]["list"] if x["id"] == 1)
+    rout = island24._handle_get_venture_reward(state, rreq, {"business_now": end})
     cmds = dict(rout)
     assert 176 in cmds and 27 in cmds and 169 in cmds and 11 in cmds
     rdec = proto24.decode("GetIslandVentureRewardRsp", cmds[176])

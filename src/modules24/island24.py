@@ -15,7 +15,7 @@ HANDLED_CMDS = (
     162,  # FinishCabinLevelUpReq
     164,  # AddCabinTechReq
     166,  # ResetCabinTechReq
-    171,  # RefreshIslandVentureReq
+    168, 171, 221,  # snapshot, confirmed refresh, quote
     173,  # DispatchIslandVentureReq
     175,  # GetIslandVentureRewardReq
     177,  # CancelDispatchIslandVentureReq
@@ -63,6 +63,7 @@ DEFAULT_VENTURE_POOL = (
     13, 14, 15, 16, 17,
 )
 VALID_VENTURE_ID_RANGE = range(1, 177)
+LOCAL_VENTURE_PRICE = 10
 
 
 def _now(ctx=None):
@@ -131,35 +132,31 @@ def _stage_push(stages):
     }))
 
 
-def ensure_cabin_list(state):
-    """Ensure all 10 cabins exist and are unlocked (>= level 1) for LV.23+ captains."""
-    main = state.get("main", {})
-    player_level = int(main.get("level", 1))
-    cabins = state.setdefault("cabin_list", [])
-    by_type = {int(c.get("type", 0)): c for c in cabins if isinstance(c, dict)}
-    all_starter = all(int(c.get("level", 0)) <= 1 for c in cabins) if cabins else True
-    changed = False
-    for ctype in range(1, 11):
-        row = by_type.get(ctype)
-        default_lvl, default_grade = DEFAULT_CABIN_LEVELS[ctype]
+def ensure_cabin_list(state, ctx=None):
+    """Unlock each cabin at its SEA captain-level gate without resetting progress."""
+    player = int(state.get('main', {}).get('level', 1))
+    levels = (ctx or {}).get('cabin_levels', {})
+    caps = (ctx or {}).get('cabin_caps', {})
+    cabins = state.setdefault('cabin_list', [])
+    by_type = {int(c['type']): c for c in cabins}
+    starter = all(int(c.get('level', 0)) <= 1 for c in cabins)
+    for kind, (preset, grade) in DEFAULT_CABIN_LEVELS.items():
+        row = by_type.get(kind)
         if row is None:
-            row = {
-                "type": ctype,
-                "level": default_lvl if player_level >= 23 else 1,
-                "extend_grade": default_grade if player_level >= 23 else 1,
-                "level_up_end_time": 0,
-                "tech_list": [],
-            }
+            row = dict(type=kind, level=0, extend_grade=0)
             cabins.append(row)
-            by_type[ctype] = row
-            changed = True
-        else:
-            if all_starter and player_level >= 23 and int(row.get("level", 0)) <= 1:
-                row["level"] = default_lvl
-                row["extend_grade"] = max(int(row.get("extend_grade", 1)), default_grade)
-                changed = True
-            row.setdefault("level_up_end_time", 0)
-            row.setdefault("tech_list", [])
+        row.setdefault('level_up_end_time', 0)
+        row.setdefault('tech_list', [])
+        current = int(row.get('level', 0))
+        if player >= levels.get((kind, 1), 23) and (current == 0 or starter):
+            # Legacy high-level presets start built. A captain just crossing
+            # the gate must not be boosted past the native player requirements.
+            target = preset if starter and player >= levels.get((kind, preset), 23) else 1
+            row['level'] = max(current, target)
+            row['extend_grade'] = max(int(row.get('extend_grade', 0)), grade if target > 1 else 1)
+        if current > 0 and caps:
+            needed = next((g for g in range(1,5) if caps.get((kind,g), 0) >= current), 4)
+            row['extend_grade'] = max(int(row.get('extend_grade', 0)), needed)
     cabins.sort(key=lambda c: int(c.get("type", 0)))
     return cabins
 
@@ -182,7 +179,7 @@ def _encode_cabin(row):
 
 
 def get_island_snapshot(state, ctx=None):
-    cabins = ensure_cabin_list(state)
+    cabins = ensure_cabin_list(state, ctx)
     return {
         "retcode": 0,
         "cabin_list": [_encode_cabin(row) for row in cabins],
@@ -204,7 +201,7 @@ def _collect_state(state, ctx=None):
 
 def _calc_collect_scoin(state, ctx=None):
     now = _now(ctx)
-    cabins = ensure_cabin_list(state)
+    cabins = ensure_cabin_list(state, ctx)
     collect_cabin = next((c for c in cabins if int(c.get("type", 0)) == 3), None)
     level = max(1, int(collect_cabin.get("level", 1))) if collect_cabin else 1
     data = _collect_state(state, ctx)
@@ -237,13 +234,24 @@ def _ensure_ventures(state, ctx=None, force_refresh=False):
     if len(valid_offers) != len(offers):
         offers = valid_offers
         vstate["list"] = offers
-    if force_refresh or not offers:
-        # Keep active dispatched ventures, refresh idle slots up to 5.
+    day = business_clock24.retained_date(vstate.get('day'),business_clock24.today(ctx)).isoformat()
+    rollover = vstate.get('day', day) != day
+    vstate['day'] = day
+    if rollover:
+        vstate.update(refresh_times=0)
+        vstate.pop('quote', None)
+    if force_refresh or rollover or not offers:
         active = [v for v in offers if v.get("avatar_id")]
         active_ids = {int(v["id"]) for v in active}
         new_offers = list(active)
-        for vid in DEFAULT_VENTURE_POOL:
-            if len(new_offers) >= 5:
+        pool, size, _ = _venture_options(state,ctx or {})
+        # Prefer new tasks to the previous idle offers. Never replace a dispatch.
+        old = {int(v['id']) for v in offers}
+        if old and pool:
+            offset = (int(vstate.get('refresh_times',0))+1)*size % len(pool)
+            pool = pool[offset:]+pool[:offset]
+        for vid in sorted(pool,key=lambda vid: vid in old):
+            if len(new_offers) >= size:
                 break
             if vid not in active_ids:
                 new_offers.append({"id": vid, "end_time": 0, "avatar_id": []})
@@ -417,24 +425,35 @@ def _handle_island_collect(state, req_bytes, ctx):
     ]
 
 
+def _advance_cabin(state, target, ctx):
+    kind = int(target['type'])
+    new_level = int(target.get('level', 0)) + 1
+    levels = ctx.get('cabin_levels', {})
+    caps = ctx.get('cabin_caps', {})
+    if levels or caps:
+        grade = max(1, int(target.get('extend_grade', 0)))
+        required = levels.get((kind, new_level))
+        if (required is None or state['main']['level'] < required
+                or new_level > caps.get((kind, grade), 0)):
+            return False
+    else:
+        # Older host fixtures have no expansion tables.
+        if new_level > (20 if kind in (1, 3, 5) else 16):
+            return False
+        grade = max(int(target.get('extend_grade', 1)), min(4, 1 + new_level // 5))
+    target.update(level=new_level, extend_grade=grade, level_up_end_time=0)
+    return True
+
+
 def _handle_level_up_cabin(state, req_bytes, ctx):
     req = proto24.decode("LevelUpCabinReq", req_bytes)
     ctype = int(req.get("cabin_type", 0))
-    cabins = ensure_cabin_list(state)
+    cabins = ensure_cabin_list(state, ctx)
     target = next((c for c in cabins if int(c["type"]) == ctype), None)
     if target is None:
         return [(159, proto24.encode("LevelUpCabinRsp", {"retcode": 1}))]
-    # Complete level up immediately within valid 2.4 cabin cap and keep extend_grade unlocked.
-    max_lvl = 20 if ctype in (1, 3, 5) else 16
-    cur_lvl = int(target.get("level", 0))
-    if cur_lvl >= max_lvl:
+    if not _advance_cabin(state, target, ctx):
         return [(159, proto24.encode("LevelUpCabinRsp", {"retcode": 1}))]
-    new_lvl = cur_lvl + 1
-    target["level"] = new_lvl
-    target["level_up_end_time"] = 0
-    needed_grade = min(4, 1 + new_lvl // 5)
-    if int(target.get("extend_grade", 1)) < needed_grade:
-        target["extend_grade"] = needed_grade
     return [
         (159, proto24.encode("LevelUpCabinRsp", {"retcode": 0})),
         _island_push(state, ctx),
@@ -444,11 +463,11 @@ def _handle_level_up_cabin(state, req_bytes, ctx):
 def _handle_finish_cabin_level_up(state, req_bytes, ctx):
     req = proto24.decode("FinishCabinLevelUpReq", req_bytes)
     ctype = int(req.get("cabin_type", 0))
-    cabins = ensure_cabin_list(state)
+    cabins = ensure_cabin_list(state, ctx)
     target = next((c for c in cabins if int(c["type"]) == ctype), None)
     if target is not None and int(target.get("level_up_end_time", 0)) > 0:
-        target["level"] = int(target.get("level", 0)) + 1
-        target["level_up_end_time"] = 0
+        if not _advance_cabin(state, target, ctx):
+            return [(163, proto24.encode("FinishCabinLevelUpRsp", {"retcode": 1}))]
     return [
         (163, proto24.encode("FinishCabinLevelUpRsp", {"retcode": 0})),
         _island_push(state, ctx),
@@ -456,11 +475,10 @@ def _handle_finish_cabin_level_up(state, req_bytes, ctx):
 
 
 def _handle_speed_up_cabin(state, req_bytes, ctx):
-    cabins = ensure_cabin_list(state)
+    cabins = ensure_cabin_list(state, ctx)
     for c in cabins:
         if int(c.get("level_up_end_time", 0)) > 0:
-            c["level"] = int(c.get("level", 0)) + 1
-            c["level_up_end_time"] = 0
+            _advance_cabin(state, c, ctx)
     return [
         (359, proto24.encode("SpeedUpIslandCabinRsp", {"retcode": 0})),
         _island_push(state, ctx),
@@ -470,11 +488,16 @@ def _handle_speed_up_cabin(state, req_bytes, ctx):
 def _handle_extend_cabin(state, req_bytes, ctx):
     req = proto24.decode("ExtendCabinReq", req_bytes)
     ctype = int(req.get("cabin_type", 0))
-    cabins = ensure_cabin_list(state)
+    cabins = ensure_cabin_list(state, ctx)
     target = next((c for c in cabins if int(c["type"]) == ctype), None)
     if target is None:
         return [(161, proto24.encode("ExtendCabinRsp", {"retcode": 1}))]
-    target["extend_grade"] = min(4, int(target.get("extend_grade", 1)) + 1)
+    grade = int(target.get("extend_grade", 1))
+    caps = ctx.get('cabin_caps', {})
+    if grade >= 4 or (caps and (grade < 1 or (ctype, grade+1) not in caps
+                               or target['level'] < caps.get((ctype, grade), 0))):
+        return [(161, proto24.encode("ExtendCabinRsp", {"retcode": 1}))]
+    target["extend_grade"] = grade + 1
     return [
         (161, proto24.encode("ExtendCabinRsp", {"retcode": 0})),
         _island_push(state, ctx),
@@ -486,7 +509,7 @@ def _handle_add_cabin_tech(state, req_bytes, ctx):
     req = proto24.decode("AddCabinTechReq", req_bytes)
     ctype = int(req.get("cabin_type", 0))
     px, py = int(req.get("pos_x", 0)), int(req.get("pos_y", 0))
-    cabins = ensure_cabin_list(state)
+    cabins = ensure_cabin_list(state, ctx)
     target = next((c for c in cabins if int(c["type"]) == ctype), None)
     if target is None:
         return [(165, proto24.encode("AddCabinTechRsp", {"retcode": 1}))]
@@ -502,7 +525,7 @@ def _handle_add_cabin_tech(state, req_bytes, ctx):
 def _handle_reset_cabin_tech(state, req_bytes, ctx):
     req = proto24.decode("ResetCabinTechReq", req_bytes)
     ctype = int(req.get("cabin_type", 0))
-    cabins = ensure_cabin_list(state)
+    cabins = ensure_cabin_list(state, ctx)
     target = next((c for c in cabins if int(c["type"]) == ctype), None)
     if target is not None:
         target["tech_list"] = []
@@ -512,12 +535,50 @@ def _handle_reset_cabin_tech(state, req_bytes, ctx):
     ]
 
 
+def _venture_options(state,ctx):
+    ctx = ctx or {}
+    level = next((r['level'] for r in ensure_cabin_list(state,ctx) if r['type']==5),0)
+    levels = ctx.get('venturecabinbasedata',{})
+    if not levels:
+        return DEFAULT_VENTURE_POOL, 5, 1
+    if level not in levels:
+        return (),0,0
+    unlocked = {p for lv,row in levels.items() if lv<=level for p in row['UnlockVentureList'].split(',')}
+    pool = [i for i,r in ctx['cabindispatchventuredata'].items()
+            if i in island_data24.VENTURE_DATA and r['level']+':'+r['difficulty'] in unlocked]
+    row = levels[level]
+    # Keep the existing five local slots, with room for a replacement on starter cabins.
+    size = min(5,int(row['maxVentureNumBase']),max(0,len(pool)-1))
+    return pool,size,int(row['maxVentureInProgressNumBase'])
+
+
+def _quote_venture(state, raw, ctx):
+    if raw or not _venture_options(state,ctx)[1]:
+        return [(222,b'\x08\x01')]
+    v = _ensure_ventures(state,ctx)
+    # Local fixed crystal price. Cabin refresh weights are not a currency table.
+    v['quote'] = {'price':LOCAL_VENTURE_PRICE,'until':_now(ctx)+120,'count':v.get('refresh_times',0),
+                  'idle':[r['id'] for r in v['list'] if not r.get('avatar_id')]}
+    return [(222,b'\x08\x00\x10'+proto24.varint(v['quote']['price']))]
+
+
 def _handle_refresh_venture(state, req_bytes, ctx):
-    _ensure_ventures(state, ctx, force_refresh=True)
-    return [
-        (172, proto24.encode("RefreshIslandVentureRsp", {"retcode": 0})),
-        _venture_push(state, ctx),
-    ]
+    from modules24.economy_gacha import _spend_hcoin
+    work = deepcopy(state)
+    v = _ensure_ventures(work,ctx)
+    quote = v.pop('quote',{})
+    before = [r['id'] for r in v['list']]
+    if (req_bytes or quote.get('price')!=LOCAL_VENTURE_PRICE or quote.get('until',0)<_now(ctx)
+            or quote.get('idle')!=[r['id'] for r in v['list'] if not r.get('avatar_id')]
+            or quote.get('count')!=v.get('refresh_times',0)):
+        return [(172,b'\x08\x01')]
+    _ensure_ventures(work,ctx,force_refresh=True)
+    if sorted(before)==sorted(r['id'] for r in v['list']):
+        return [(172,b'\x08\x01')]
+    if not _spend_hcoin(work['main'],quote['price']):
+        return [(172,b'\x08\x02')]
+    state.update(work)
+    return [_main_push(state),_venture_push(state,ctx),(172,b'\x08\x00')]
 
 
 def _handle_dispatch_venture(state, req_bytes, ctx):
@@ -525,13 +586,15 @@ def _handle_dispatch_venture(state, req_bytes, ctx):
     vid = int(req.get("venture_id", 0))
     avatars = [int(a) for a in req.get("avatar_id_list", [])]
     stamina_cost, time_cost, _ = island_data24.VENTURE_DATA.get(vid, (20, 7200, (4001, 1001)))
-    if not _deduct_stamina(state, stamina_cost):
-        return [(174, proto24.encode("DispatchIslandVentureRsp", {"retcode": 1}))]
     vstate = _ensure_ventures(state, ctx)
     target = next((v for v in vstate["list"] if int(v["id"]) == vid), None)
-    if target is None:
-        target = {"id": vid, "end_time": 0, "avatar_id": []}
-        vstate["list"].append(target)
+    busy = [v for v in vstate['list'] if v.get('avatar_id')]
+    owned = {a['avatar_id'] for a in state['avatar_list'] if a.get('star')}
+    limit = int((ctx or {}).get('cabindispatchventuredata',{}).get(vid,{}).get('avatarMaxNum',3))
+    if (not target or target.get('avatar_id') or not 1<=len(avatars)<=limit or len(set(avatars))!=len(avatars)
+            or not set(avatars)<=owned or any(set(avatars).intersection(v['avatar_id']) for v in busy)
+            or len(busy)>=_venture_options(state,ctx)[2] or not _deduct_stamina(state, stamina_cost)):
+        return [(174,b'\x08\x01')]
     target["end_time"] = _now(ctx) + _scaled_duration(time_cost)
     target["avatar_id"] = avatars
     return [
@@ -545,6 +608,9 @@ def _handle_get_venture_reward(state, req_bytes, ctx):
     req = proto24.decode("GetIslandVentureRewardReq", req_bytes)
     vid = int(req.get("venture_id", 0))
     vstate = _ensure_ventures(state, ctx)
+    target = next((v for v in vstate['list'] if v['id']==vid and v.get('avatar_id')),None)
+    if not target or not 0 < target['end_time'] <= _now(ctx):
+        return [(176,b'\x08\x01')]
     vstate["list"] = [v for v in vstate["list"] if int(v["id"]) != vid]
     _ensure_ventures(state, ctx)
     _, _, reward_items = island_data24.VENTURE_DATA.get(vid, (20, 7200, (4001, 1001)))
@@ -867,6 +933,8 @@ def register(registry, helpers):
     registry[162] = _handle_finish_cabin_level_up
     registry[164] = _handle_add_cabin_tech
     registry[166] = _handle_reset_cabin_tech
+    registry[168] = lambda state,raw,ctx: [_venture_push(state,ctx)] if not raw else [(169,b'\x08\x01')]
+    registry[221] = _quote_venture
     registry[171] = _handle_refresh_venture
     registry[173] = _handle_dispatch_venture
     registry[175] = _handle_get_venture_reward

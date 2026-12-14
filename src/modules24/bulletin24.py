@@ -73,7 +73,7 @@ UPDATE_CONTENT_V012 = (
 )
 
 UPDATE_CONTENT_V020 = (
-    '<color=#FF4040FF>当前版本为V0.2.0</color>。此版本由独立打包器进行构建，并未同整包进行完善验收，遇见BUG是正常情况，请提交issue反馈\n'
+    '<color=#FF4040FF>该公告面向V0.2.0</color>。此版本由独立打包器进行构建，并未同整包进行完善验收，遇见BUG是正常情况，请提交issue反馈\n'
     '\n'
     '<color=#00C3FFFF>本次修复与改进</color>\n'
     '1.\u00a0<color=#FF4040FF>新增</color><b>X86架构模拟器支持（实验性）</b>，\n目标模拟器版本：<color=#00C3FFFF>雷电模拟器9.5.39.0（Android9）</color>\n'
@@ -84,6 +84,41 @@ UPDATE_CONTENT_V020 = (
     '\n'
     '<color=#00C3FFFF>更新提示</color>\n'
     '本次更新新增 32 位 x86 模拟器实验支持，请根据设备选择对应架构的客户端；覆盖安装前，请先在启动页导出当前存档并妥善保管。\n'
+    '\n'
+    '<color=#00C3FFFF>问题反馈</color>\n'
+    '如遇异常，请提交issue，并尽可能提供启动页完整版本号、手机型号或模拟器版本、Android 版本、操作步骤、使用角色及报错截图；涉及存档的问题，请同时保留并上传出错时的存档，方便复现与排查，感谢。\n'
+    '\n'
+    '——来自 <color=#00C3FFFF>GITHUB/ClearwSea</color>\n'
+    '鸣谢 Hssssssssi，以及各位AI。'
+)
+
+UPDATE_CONTENT_V023 = (
+    '<color=#FF4040FF>当前版本为V0.2.3</color>。此版本由独立打包器进行构建，并未同整包进行完善验收，遇见BUG是正常情况，请提交issue反馈\n'
+    '\n'
+    '<color=#00C3FFFF>本次修复与改进</color>\n'
+    '1.\u00a0<color=#FF4040FF>尝试修复</color><b>圣痕词缀强化卡死</b>，\n'
+    '改善强化后一直等待、词缀属性未刷新的问题。\n'
+    '2.\u00a0<color=#FF4040FF>尝试修复</color><b>装备页面反复跳动</b>，\n'
+    '减少浏览装备列表时的异常刷新，改善换装体验。\n'
+    '3.\u00a0<color=#FF4040FF>尝试修复</color><b>体力恢复与战斗复活异常</b>，\n'
+    '改善离线后体力未恢复、战斗中复活无响应的问题。\n'
+    '4.\u00a0<color=#FF4040FF>尝试修复</color><b>基地解锁与宿舍功能异常</b>，\n'
+    '补齐部分旧存档未解锁的舱室，完善宿舍体力领取和入住奖励。\n'
+    '5.\u00a0<color=#FF4040FF>尝试修复</color><b>道具与装备操作异常</b>，\n'
+    '完善礼包使用、装备锁定、出售和角色间武器交换。\n'
+    '6.\u00a0<color=#FF4040FF>尝试修复</color><b>关卡与补给记录异常</b>，\n'
+    '完善关卡次数重置、奖励领取和补给记录显示。\n'
+    '7.\u00a0<color=#FF4040FF>尝试修复</color><b>无尽深渊结算异常</b>，\n'
+    '完善跨期结算、晋级和层数奖励领取。\n'
+    '8.\u00a0<color=#FF4040FF>尝试修复</color><b>樱色轮回冒险及周评价异常</b>，\n'
+    '完善委托、采集、料理和伙伴培养，修正周评价计分与结算。\n'
+    '9.\u00a0<color=#FF4040FF>优化</color><b>GM材料搜索</b>，\n'
+    '补齐部分材料名称，可使用材料原名或编号搜索。\n'
+    '\n'
+    '<color=#00C3FFFF>更新提示</color>\n'
+    '手机与模拟器同步更新。X86版仍为实验性支持，推荐使用\n'
+    '<color=#00C3FFFF>雷电模拟器9.5.39.0（Android9）</color>。\n'
+    '覆盖安装前，请先在启动页导出当前存档并妥善保管。\n'
     '\n'
     '<color=#00C3FFFF>问题反馈</color>\n'
     '如遇异常，请提交issue，并尽可能提供启动页完整版本号、手机型号或模拟器版本、Android 版本、操作步骤、使用角色及报错截图；涉及存档的问题，请同时保留并上传出错时的存档，方便复现与排查，感谢。\n'
@@ -124,6 +159,7 @@ def response(values, image_paths=None):
     # Keep V2.4 offline guide (weight=1000) permanently above update notices (weight=100);
     # the native client elevates unread notices above read ones automatically.
     rows = [row(201801 + kind, kind, 1000, 'V2.4离线版说明', CONTENT, 'announcement', now) for kind in (0, 1)]
+    rows += [row(201851 + kind, kind, 104, '更新公告V0.2.3', UPDATE_CONTENT_V023, 'update', now) for kind in (0, 1)]
     rows += [row(201841 + kind, kind, 103, '更新公告V0.2.0', UPDATE_CONTENT_V020, 'update', now) for kind in (0, 1)]
     rows += [row(201831 + kind, kind, 102, '更新公告V0.1.2', UPDATE_CONTENT_V012, 'update', now) for kind in (0, 1)]
     rows += [row(201821 + kind, kind, 101, '更新公告V0.1.1', UPDATE_CONTENT_V011, 'update', now) for kind in (0, 1)]

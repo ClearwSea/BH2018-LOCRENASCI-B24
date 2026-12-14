@@ -24,6 +24,62 @@ def request_context(ctx=None):
     return result
 
 
+def recover_stamina(state, ctx, *, start_overflow=True):
+    """Persist the next tick outside the wire-format main record.
+
+    A legacy zero countdown has no known start time. Start one interval now.
+    Only advance an existing deadline by whole periods, even after a restart.
+    """
+    main = state['main']
+    levels = (ctx or {}).get('growth_catalog', {}).get('playerleveldata', {})
+    row = levels.get(main.get('level'))
+    if not row or not row.get('stamina') or 'stamina' not in main:
+        return None
+    cap = int(row['stamina'])
+    period = int(main.get('stamina_recover_config_time') or 360)
+    if cap <= 0 or period <= 0:
+        return None
+    now = timestamp(ctx)
+    due = state.get('stamina_next_at')
+    overflow = 0
+    if main['stamina'] < cap:
+        if type(due) is not int or due <= 0:
+            left = int(main.get('stamina_recover_left_time', 0))
+            due = now + (left if 0 < left <= period else period)
+        if now >= due:
+            ticks = 1 + (now - due) // period
+            overflow = max(0, main['stamina'] + ticks - cap)
+            main['stamina'] = min(cap, main['stamina'] + ticks)
+            due += ticks * period
+        if main['stamina'] < cap:
+            state.pop('dorm_overflow_at', None)
+            state['stamina_next_at'] = due
+            return min(period, due - now)
+    dorm = state.get('dormitory', {})
+    grade = dorm.get('facility_levels', {}).get('9', 1)
+    config = ctx['growth_catalog'].get('dormitoryfacilityleveldata', {}).get((9, grade))
+    if config and (due or 'dorm_overflow_at' in state or start_overflow):
+        # Accumulate fractional recovery separately. Never convert an existing
+        # over-cap balance from a potion or the save editor.
+        if main['stamina'] >= cap and not state.get('stamina_next_at'):
+            due = state.get('dorm_overflow_at', now + period)
+            overflow = max(0, 1 + (now - due) // period)
+            due += overflow * period
+        state['dorm_overflow_at'] = due if due and due > now else now + period
+        if overflow:
+            dorm = state.setdefault('dormitory', {})
+            limit = int(config['OperationReward'])
+            saved = dorm.get('store_stamina', 0)
+            if saved < limit:
+                gain, fraction = divmod(dorm.get('overflow_fraction', 0) +
+                                        overflow * int(config['OperationTime']), 100)
+                dorm['store_stamina'] = min(limit, saved + gain)
+                dorm['overflow_fraction'] = fraction if saved + gain < limit else 0
+    state.pop('stamina_next_at', None)
+    main['stamina_recover_left_time'] = 0
+    return 0
+
+
 def business_date(now=None):
     local = datetime.fromtimestamp(timestamp() if now is None else now, BEIJING)
     return (local - timedelta(seconds=DAY_TIME_OFFSET)).date()

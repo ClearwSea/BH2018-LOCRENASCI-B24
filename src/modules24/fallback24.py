@@ -3,7 +3,7 @@ from modules24 import dormitory24
 
 MODULE_NAME = "fallback24"
 _NAMES = {766: "GetWorldBossData",
-          820: "SealedModeGetPlayerStatus", 690: "GetFrameData"}
+          820: "SealedModeGetPlayerStatus"}
 HANDLED_CMDS = tuple(_NAMES) + (602, 737, 1111) + dormitory24.HANDLED_CMDS
 
 

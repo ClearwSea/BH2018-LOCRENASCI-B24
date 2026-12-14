@@ -21,10 +21,31 @@ LIMIT = 4 * 1024 * 1024
 GAME_COMMANDS = {**COMMANDS, **BRIDGE_COMMANDS}
 NAMES = {ids[0]: name for name, ids in GAME_COMMANDS.items() if name != "GetDispatch"}
 METADATA_PATH = Path(__file__).resolve().parents[1] / "docs" / "metadata.json"
-METADATA_NAMES = {
-    entry["id"]: name for name, entry in
-    json.loads(METADATA_PATH.read_text(encoding="utf-8-sig"))["sea24"]["protocol"].items()
+if not METADATA_PATH.is_file():
+    METADATA_PATH = Path(__file__).with_name("docs") / "metadata.json"
+_protocol = json.loads(METADATA_PATH.read_text(encoding="utf-8-sig"))["sea24"]["protocol"]
+METADATA_NAMES = {entry["id"]: name for name, entry in _protocol.items()}
+# Pair by name, never cmd+1. Some messages are one-way and e.g. 586 replies on 593.
+FAILURE_RESPONSES = {
+    entry['id']: _protocol[name[:-3] + 'Rsp']['id']
+    for name, entry in _protocol.items()
+    if name.endswith('Req') and
+    _protocol.get(name[:-3] + 'Rsp', {}).get('fields', [])[:1] == ['_retcode']
 }
+del _protocol
+
+
+def failure_packets(cmd, payload):
+    """Keep selector-aware replies for views which require an echoed identity."""
+    try:
+        if cmd in (121, 123, 334, 336, 338):
+            return modes_social.signin_error(cmd, payload)
+        if cmd in (114, 203, 288):
+            return economy_gacha.reward_error(cmd, payload)
+    except Exception:
+        logging.exception("Could not echo request fields for cmd_id=%d", cmd)
+    response = FAILURE_RESPONSES.get(cmd)
+    return [(response, b'\x08\x01')] if response else []
 
 
 def table_entry(value):
@@ -152,18 +173,8 @@ class Handler(socketserver.StreamRequestHandler):
                                 return
                             packets = accounts.state.dispatch_module(self.server.router, cmd, payload, self.server.module_context)
                     except Exception:
-                        if cmd in (121, 123, 334, 336, 338):
-                            logging.exception("Sign-in transaction failed cmd_id=%d", cmd)
-                            packets = modes_social.signin_error(cmd, payload)
-                        elif cmd in (114, 203, 288):
-                            logging.exception("Reward transaction failed cmd_id=%d", cmd)
-                            packets = economy_gacha.reward_error(cmd, payload)
-                        elif cmd in (41, 43, 45):
-                            logging.exception("Stage transaction failed cmd_id=%d", cmd)
-                            packets = [(cmd + 1, b'\x08\x01')]
-                        else:
-                            logging.exception("OPEN module request failed cmd_id=%d; no response or commit", cmd)
-                            continue
+                        logging.exception("Module transaction failed cmd_id=%d", cmd)
+                        packets = failure_packets(cmd, payload)
                     for response, body in packets:
                         body = self.send_packet(response, body, version, self.player_uid)
                         logging.info("TCP module rsp cmd_id=%d bytes=%d", response, len(body))
@@ -172,45 +183,57 @@ class Handler(socketserver.StreamRequestHandler):
                     with accounts.state.lock:
                         if accounts.uid != self.player_uid:
                             return
-                        body = battle_stage._snapshot(accounts.state.data)
+                        try:
+                            body = battle_stage._snapshot(accounts.state.data)
+                        except Exception:
+                            logging.exception("Team snapshot failed")
+                            body = bytes((8, 1))
                     self.send_packet(48, body, version, self.player_uid)
                     continue
-                if cmd in (24, 60, 129):
-                    diagnostic = {24: "GetAvatarData", 60: "GetStageDropDisplay", 129: "FinishGuideReport"}[cmd]
-                    logging.info("TCP %s selectors=%s", diagnostic, decode(diagnostic + "Req", payload))
-                req = decode(name + "Req", payload)
-                context = self.server.module_context
-                with accounts.state.lock:
-                    active_uid = accounts.uid
-                    if name != "GetPlayerToken" and authenticated_uid and authenticated_uid != active_uid:
-                        return
-                    if name == "GetPlayerToken":
-                        with self.server.sessions_lock:
-                            self.server.sessions.discard(self)
-                            self.player_uid = 0
-                        # This loopback-only endpoint serves the save selected by the
-                        # launcher. PlayerPrefs can still describe the preceding save.
-                        cached_uid = req.get("account_uid", "")
-                        valid = (0 < len(cached_uid) <= 10 and cached_uid.isascii() and cached_uid.isdecimal() and
-                                 0 < int(cached_uid) <= 0xffffffff and bool(req.get("account_token")))
-                        authenticated_uid = active_uid if valid else 0
-                        result = ({"retcode": 0, "uid": active_uid, "token": secrets.token_urlsafe(24)}
-                                  if valid else {"retcode": 1})
-                    elif name == "SyncTime" or (name == "GeneralActivityGetSchedule" and
-                                                 authenticated_uid and uid == authenticated_uid):
-                        # Time is global. SEA may fetch its schedule before login.
-                        result = server24.response(name, req, ctx=context)
-                    else:
-                        if name == "PlayerLogin":
-                            authorized = authenticated_uid != 0 and uid == authenticated_uid
-                        if name == 'FinishGuideReport' and authorized:
-                            result = accounts.state.finish_guides(req, context)
-                        elif authorized:
-                            result = server24.response(name, req, accounts.state, context)
+                try:
+                    if cmd in (24, 60, 129):
+                        diagnostic = {24: "GetAvatarData", 60: "GetStageDropDisplay", 129: "FinishGuideReport"}[cmd]
+                        logging.info("TCP %s selectors=%s", diagnostic, decode(diagnostic + "Req", payload))
+                    req = decode(name + "Req", payload)
+                    context = self.server.module_context
+                    with accounts.state.lock:
+                        active_uid = accounts.uid
+                        if name != "GetPlayerToken" and authenticated_uid and authenticated_uid != active_uid:
+                            return
+                        if name == "GetPlayerToken":
+                            with self.server.sessions_lock:
+                                self.server.sessions.discard(self)
+                                self.player_uid = 0
+                            # This loopback-only endpoint serves the save selected by the
+                            # launcher. PlayerPrefs can still describe the preceding save.
+                            cached_uid = req.get("account_uid", "")
+                            valid = (0 < len(cached_uid) <= 10 and cached_uid.isascii() and cached_uid.isdecimal() and
+                                     0 < int(cached_uid) <= 0xffffffff and bool(req.get("account_token")))
+                            authenticated_uid = active_uid if valid else 0
+                            result = ({"retcode": 0, "uid": active_uid, "token": secrets.token_urlsafe(24)}
+                                      if valid else {"retcode": 1})
+                        elif name == "SyncTime" or (name == "GeneralActivityGetSchedule" and
+                                                     authenticated_uid and uid == authenticated_uid):
+                            # Time is global. SEA may fetch its schedule before login.
+                            result = server24.response(name, req, ctx=context)
                         else:
-                            result = {"retcode": 1}
-                response = GAME_COMMANDS[name][1]
-                body = encode(name + "Rsp", result)
+                            if name == "PlayerLogin":
+                                authorized = authenticated_uid != 0 and uid == authenticated_uid
+                            if name == 'FinishGuideReport' and authorized:
+                                result = accounts.state.finish_guides(req, context)
+                            elif authorized:
+                                result = server24.response(name, req, accounts.state, context)
+                            else:
+                                result = {"retcode": 1}
+                    response = GAME_COMMANDS[name][1]
+                    body = encode(name + "Rsp", result)
+                except Exception:
+                    if not authorized or cmd not in FAILURE_RESPONSES or name in ("GetPlayerToken", "PlayerLogin"):
+                        raise
+                    logging.exception("Game request failed cmd_id=%d", cmd)
+                    for response, body in failure_packets(cmd, payload):
+                        self.send_packet(response, body, version, self.player_uid)
+                    continue
                 body = self.send_packet(response, body, version, authenticated_uid)
                 if name == 'PlayerLogin' and result['retcode'] == 0:
                     with accounts.state.lock, self.server.sessions_lock:
@@ -268,5 +291,7 @@ def create_game(port, accounts, module_context=None):
         modules.append(chronology24)
     if 'weekday_catalog' in server.module_context:
         modules.append(weekday_training)
-    server.router = Router(modules, default_helpers())
+    from modules24 import player_actions, progress24, abyss24, sakura24
+    server.router = Router([*modules, player_actions, progress24, abyss24, sakura24], default_helpers())
+    server.router.expected_responses = FAILURE_RESPONSES
     return server

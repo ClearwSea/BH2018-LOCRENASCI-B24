@@ -30,6 +30,7 @@ def donor_assets(donor, catalog):
             ("weapondata", "displayTitle"),
             ("stigmatadata", "displayTitle"),
             ("avatarfragmentdata", "displayTitle"),
+            ("materialdata", "displayTitle"),
         ]
         for r in catalog[table]
         if r.get(k)
@@ -113,6 +114,31 @@ def equipment_icons(catalog, prototype, sea):
             if found != set(wanted):
                 raise ValueError("missing SEA sprites: " + ", ".join(sorted(set(wanted) - found)))
     return images
+
+
+def material_labels(catalog, prototype):
+    """The shipped editor searches only the displayed name, including icon-only rows."""
+    from modules24.presets_gm import _available
+    entries = {int(row['id']): row for row in prototype['catalog'] if 'id' in row}
+    for meta in catalog['materialdata']:
+        if not _available(meta):
+            continue
+        mid = int(meta['ID'])
+        item = entries.get(mid)
+        if item is None:
+            item = {'id': mid, 'gear': False}
+            entries[mid] = item
+            prototype['catalog'].append(item)
+        if item.get('gear'):
+            raise ValueError(f'material conflicts with gear {mid}')
+        title = catalog['textmap'].get(meta.get('displayTitle')) or meta['name']
+        aliases = [meta['name'], item.get('name')]
+        if mid == 3122:
+            aliases.append('三元积木')
+        names = list(dict.fromkeys(s for s in aliases if s and s != title))
+        item['name'] = '/'.join([title, *names]) + f'#{mid}'
+        item['cat'] = item.get('cat') or '材料'
+        item['limit'] = int(meta['quantityLimit'])
 
 
 def material_icons(catalog, prototype, sea):
@@ -265,6 +291,7 @@ def supplement(stage, assets, donor, sea, supplements_bundle):
     data = json.loads(proto.read_text(encoding="utf-8"))
     extra.update(equipment_icons(catalog, data, sea))
     extra.update(material_icons(catalog, data, sea))
+    material_labels(catalog, data)
     extra.update(exboss_banners(catalog, data, sea))
     rows = {str(r["avatarID"]): r for r in catalog["avatardata"]}
     for identity in AVATARS:

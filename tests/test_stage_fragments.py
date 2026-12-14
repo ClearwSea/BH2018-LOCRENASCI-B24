@@ -29,11 +29,21 @@ class StageFragments(unittest.TestCase):
                'stage_verify_signature': native_metadata.verify_stage_signature, 'stage_sync': native_metadata.stage_sync}
         return state, ctx
 
-    def run_stage(self, state, ctx, sid):
+    def test_settle_after_revive(self):
+        from modules24 import native_missions
+        state, ctx = self.state_and_context(10101)
+        ctx['revive_prices'] = native_missions.load(CATALOG)['revive_prices']
+        _, packets = self.run_stage(state, ctx, 10101, revive=True)
+        self.assertEqual(dict(packets)[46][:2], b'\x08\x00')
+        self.assertEqual(battle_stage.revive(state, b'', ctx)[0][1][:2], b'\x08\x04')
+
+    def run_stage(self, state, ctx, sid, revive=False):
         begin = battle_stage._uint(1, sid) + battle_stage._uint(2, 101)
         packets = battle_stage.stage_begin(state, begin, ctx)
         self.assertEqual(battle_stage._scalar(battle_stage._fields(packets[0][1]), 1), 0)
         active = state['stage_runtime']['active']
+        if revive:
+            self.assertEqual(dict(battle_stage.revive(state, b'', ctx))[107], b'\x08\x00\x10\x01')
         body = battle_stage._uint(1, sid) + battle_stage._uint(2, 1)
         for row in active['drop_plan']:
             item = b''.join(battle_stage._uint(i, row[k]) for i, k in ((1, 'item_id'), (2, 'level'), (3, 'num')))

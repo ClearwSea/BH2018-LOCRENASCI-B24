@@ -140,6 +140,10 @@ def apply(account, catalog, operation, grant_reward=None, nonce=None, *, draft=F
             if 'hcoin' in values:
                 state['main']['pay_hcoin'] = 0
                 state['main']['free_hcoin'] = values['hcoin']
+            if 'stamina' in values:
+                state.pop('stamina_next_at', None)
+                state.pop('dorm_overflow_at', None)
+                state['main']['stamina_recover_left_time'] = 0
         elif op in ('materials', 'materials_fill'):
             materials = rows('materialdata', 'ID')
             values = operation.get('values')

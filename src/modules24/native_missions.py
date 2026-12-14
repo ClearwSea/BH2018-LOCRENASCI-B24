@@ -7,7 +7,8 @@ from modules24.presets_gm import read_native_catalog, _available
 from proto24 import encode, iter_fields, varint
 
 DONOR_SHA = '41b0dfa3ed7ffb07cee808acab3691c7ada5f28361023b0c88f3b2aa2a2af042'
-GROWTH_EVENTS = {'avatar_level':38006, 'stigmata_power_up':38008, 'weapon_power_up':38012}
+GROWTH_EVENTS = {'avatar_level':38006, 'stigmata_power_up':38008, 'weapon_power_up':38012,
+                 'scoin_exchange':38060}
 
 def _growth_day(state, today=None):
     today = business_clock24.today({'mission_today': today}, 'mission_today')
@@ -105,7 +106,18 @@ def load(path):
              'shopgoodsdata', 'avatardata', 'avatarstardata', 'avatarfragmentdata', 'dressdata', 'signinrewarddata',
              'exbossconfig', 'exbossmonsterdata', 'exbossscorereward',
              'newbieguideloginreward', 'newbieguidelevelreward', 'openworldcycledata', 'openworldstorydata',
-             'endlessgroup', 'endlessplayergroup', 'dormitoryfurnituredata', 'traininglevelachieve')
+             'endlessgroup', 'endlessplayergroup', 'dormitoryfurnituredata', 'traininglevelachieve',
+             'materialusedata', 'stagerevivecostdata', 'cabinleveldata', 'cabinextendgradedata',
+             'equipfragdata', 'avatarrewardgroup', 'avatarachieve', 'dormitoryinteractevent',
+             'dormitorytalkevent', 'dormitoryeventweight', 'stageresetcostdata',
+             'venturecabinbasedata','cabindispatchventuredata','avatarsampledata','affix_titlelevel',
+             'affixtitle','wishingwellset','medaldata','framedata','randomhappeningdata','randomplotdata',
+             'actchallengedata','activitychallengedata','challengemissionstepdata',
+             'extrastoryachieve','extrastoryachievegroup','weekdayactivity',
+             'endlessitem','endlessplayerbasereward','endlessdrop',
+             'openworldquestdata','openworldquestslot','openworldquestlevel','openworldarea',
+             'openworldeventdata','openworldbossdata','openworldbossleveldata','openworldcookdata',
+             'openworldchapter','servantleveldata','servantskilldata','openworldoverviewdata','openworldjudge')
     raw = read_native_catalog(path, names)
     def index(name, key):
         return {int(row[key]): row for row in raw[name] if _available(row)}
@@ -287,6 +299,7 @@ def load(path):
         delivered = {**configured, 'scoin': credited_scoin}
         wire = b''.join(_u(i, delivered[key]) for i,key in enumerate(scalar[:6], 1))
         avatar_changed = False
+        new_medals = []
         for identity, item_level, count in configured['items']:
             split = 0
             matches = [name for name, table in (('material_list',materials), ('weapon_list',weapons), ('stigmata_list',stigmata)) if identity in table]
@@ -294,9 +307,31 @@ def load(path):
             if identity in cards: matches.append('avatar_card')
             if identity in dresses: matches.append('dress')
             if identity in furniture: matches.append('furniture')
+            if identity in local['medaldata']: matches.append('medal')
             if len(matches) != 1 or count < 1: raise ValueError('unsupported or ambiguous reward item')
             target = matches[0]
-            if target in ('avatar_fragment', 'avatar_card'):
+            if target == 'medal':
+                medal = local['medaldata'][identity]
+                duration = int(medal['during'])
+                if count!=1:
+                    raise ValueError('invalid medal quantity')
+                if medal['timeType']=='1' and duration==0:
+                    expires = 0
+                elif medal['timeType']=='2' and duration>0 and 'medal_now' in configured:
+                    expires = configured['medal_now']+duration*60
+                    if not 0<expires<=0xffffffff:
+                        raise ValueError('invalid medal expiration')
+                else:
+                    raise ValueError('unsupported medal duration')
+                owned = state.setdefault('medal_list',[])
+                previous = next((m for m in owned if m['id']==identity),None)
+                if previous is None:
+                    owned.append({'id':identity,'end_time':expires})
+                    new_medals.append(_u(1,identity)+_u(2,expires))
+                elif previous.get('end_time') and (not expires or expires>previous['end_time']):
+                    previous['end_time'] = expires
+                    new_medals.append(_u(1,identity)+_u(2,expires))
+            elif target in ('avatar_fragment', 'avatar_card'):
                 from modules24.economy_gacha import _grant_avatar_item
                 if target == 'avatar_card' and count != 1:
                     raise ValueError('unsupported avatar card quantity')
@@ -356,6 +391,8 @@ def load(path):
             return wire, []
         from modules24.native_metadata import stage_sync
         sync = [pair for pair in stage_sync(state) if pair[0] in (11,27)]
+        if new_medals:
+            sync.append((550,encode('GetMedalDataRsp',dict(retcode=0,medal_list=new_medals,is_all=False))))
         if avatar_changed:
             from modules24.avatar_equip import _snapshot
             sync.insert(0, (25, _snapshot(state)))
@@ -412,12 +449,58 @@ def load(path):
         openworld_rewards[identity] = reward(rid) if rid in rewards else None
     endless_groups = index('endlessgroup', 'groupLevel')
     endless_player_groups = index('endlessplayergroup', 'playerGroup')
-    return {'endless_groups': endless_groups, 'endless_player_groups': endless_player_groups,
+    roll_tasks = {}
+    for row in raw.get('avatarachieve', ()):
+        if _available(row):
+            roll_tasks.setdefault(int(row['AvatarID']), []).append((int(row['MissionId']),row))
+    local = {table: index(table,key) if table in raw else {} for table,key in (
+        ('venturecabinbasedata','level'),('cabindispatchventuredata','ID'),
+        ('avatarsampledata','avatarSampleID'),('affix_titlelevel','qualityId'),
+        ('affixtitle','id'),('wishingwellset','setID'),('medaldata','medalId'),('framedata','ID'),
+        ('randomhappeningdata','eventId'),('randomplotdata','plotId'))}
+    if 'openworldquestdata' in raw:
+        local['sakura'] = {name:index(name,key) for name,key in (
+            ('openworldquestdata','questId'),('openworldquestslot','SlotPosition'),
+            ('openworldquestlevel','questLevel'),('openworldarea','areaId'),
+            ('openworldeventdata','EventID'),('openworldbossdata','bossID'),
+            ('openworldbossleveldata','level'),('openworldcookdata','CookID'),
+            ('openworldchapter','ChapterId'),('servantleveldata','Level'),
+            ('servantskilldata','SkillID'),('openworldoverviewdata','missionID'))}
+        if 'openworldjudge' in raw:
+            local['sakura']['openworldjudge'] = index('openworldjudge','ID')
+    if 'endlessplayerbasereward' in raw:
+        local.update(abyss_items=index('endlessitem','ID'),
+                     abyss_rewards=sorted((int(r['groupLevel']),int(r['minPassLevel']),int(r['RewardID']))
+                                          for r in raw['endlessplayerbasereward'] if _available(r)),
+                     abyss_first={(int(r['group']),int(r['level'])):r['firstDropDisplayList']
+                                  for r in raw['endlessdrop'] if _available(r) and r['endlesstype']=='1'})
+    if 'actchallengedata' in raw:
+        local.update(roll_linear=linear,act_targets={(int(r['actId']),int(r['difficulty'])):r for r in raw['actchallengedata']
+                                  if _available(r) and r['isShow']=='1'},
+                     activity_targets=index('activitychallengedata','activityId'),
+                     activity_rows=index('weekdayactivity','weekDayActivityID'),
+                     steps=index('challengemissionstepdata','stepID'),
+                     extra_tasks=index('extrastoryachieve','missionId'),
+                     extra_groups=index('extrastoryachievegroup','groupID'))
+    return {**local,'endless_groups': endless_groups, 'endless_player_groups': endless_player_groups,
             'openworld_cycles': openworld_cycles, 'openworld_stories': openworld_stories,
             'openworld_rewards': openworld_rewards, 'newbie_rewards': newbie, 'exboss_configs': boss_configs, 'exboss_monsters': boss_monsters,
             'exboss_rewards': boss_rewards, 'signin_rewards': signin, 'gacha_avatar_cards': cards, 'gacha_avatar_fragments': fragment_avatars,
             'gacha_fragment_rows': fragments, 'gacha_avatar_stars': stars,
+            'equip_recipes': index('equipfragdata', 'FragID') if 'equipfragdata' in raw else {},
+            'roll_rewards': index('avatarrewardgroup', 'GroupID') if 'avatarrewardgroup' in raw else {},
+            'roll_tasks': roll_tasks, 'roll_conditions': missions,
+            'dorm_events': index('dormitoryinteractevent', 'EventID') if 'dormitoryinteractevent' in raw else {},
+            'dorm_talks': index('dormitorytalkevent', 'plotId') if 'dormitorytalkevent' in raw else {},
+            'dorm_weights': [r for r in raw.get('dormitoryeventweight', ()) if _available(r)],
             'mission_rewards':mission_rewards, 'duty_rewards':duty_rewards,
+            'material_uses': index('materialusedata', 'useID') if 'materialusedata' in raw else {},
+            'revive_prices': index('stagerevivecostdata', 'reviveTimes') if 'stagerevivecostdata' in raw else {},
+            'reset_prices': index('stageresetcostdata','times') if 'stageresetcostdata' in raw else {},
+            'cabin_levels': {(int(r['cabinType']), int(r['level'])): int(r['playerLevelNeed'])
+                             for r in raw.get('cabinleveldata', ()) if _available(r)},
+            'cabin_caps': {(int(r['cabinType']), int(r['extendGrade'])): int(r['cabinLevelMax'])
+                           for r in raw.get('cabinextendgradedata', ()) if _available(r)},
             'sync_completed_story_missions': sync_story,
             'mission_synchronize':synchronize, 'mission_eligible':eligible, 'grant_reward':grant, 'resolve_reward':reward,
             'grant_reward_no_sync': partial(grant, synchronize=False),

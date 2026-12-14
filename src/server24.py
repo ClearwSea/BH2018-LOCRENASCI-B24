@@ -246,8 +246,24 @@ class AccountState:
             ctx = business_clock24.request_context(ctx)
             previous = self.data
             candidate = deepcopy(self.data)
+            # Keep equipment snapshots readable even if storage is unavailable.
+            if cmd != 26:
+                business_clock24.recover_stamina(candidate, ctx, start_overflow=cmd == 701)
             ctx['_account_candidate'] = candidate
             packets = router.dispatch(cmd, candidate, payload, ctx)
+            expected = getattr(router, 'expected_responses', {}).get(cmd)
+            if expected and not any(number == expected for number, _ in packets):
+                raise ValueError(f"Missing response {expected} for request {cmd}")
+            changed = candidate['main'].get('stamina') != previous['main'].get('stamina')
+            left = None if cmd == 26 else business_clock24.recover_stamina(candidate, ctx, start_overflow=changed)
+            if left is not None:
+                from proto24 import decode
+                for index, (number, body) in enumerate(packets):
+                    if number == 11:
+                        result = decode('GetMainDataRsp', body)
+                        if 'stamina' in result:
+                            result.update(stamina=candidate['main']['stamina'], stamina_recover_left_time=left)
+                            packets[index] = (11, encode('GetMainDataRsp', result))
             if ctx and callable(ctx.get('mission_synchronize')):
                 from proto24 import iter_fields
                 from modules24.native_missions import record_growth_event
@@ -277,7 +293,12 @@ class AccountState:
                 self.data = candidate
             if cmd in (43, 45) and 'battle_lab_mailbox' in ctx:
                 from modules24.battle_lab24 import sync_after_stage
-                sync_after_stage(self, ctx, cmd, packets, previous)
+                try:
+                    sync_after_stage(self, ctx, cmd, packets, previous)
+                except Exception:
+                    # The save has already committed. A mailbox failure must not
+                    # make the client retry an accepted settlement.
+                    logging.exception('Training mailbox sync failed after commit cmd_id=%d', cmd)
             return packets
 
     def finish_guides(self, request, ctx=None):
@@ -506,7 +527,14 @@ def response(name, request, account=None, ctx=None):
         return {"retcode": 0, "guide_id_list": sorted(state["guide_id_list"])}
     if name == "GetIsland":
         from modules24.island24 import get_island_snapshot
-        return get_island_snapshot(state, ctx)
+        candidate = dict(state, cabin_list=deepcopy(state['cabin_list']))
+        result = get_island_snapshot(candidate, ctx)
+        if candidate['cabin_list'] != state['cabin_list'] and account is not None:
+            if getattr(account, 'path', None) is not None:
+                account._validate(candidate)
+                account._save(candidate)
+            state['cabin_list'] = candidate['cabin_list']
+        return result
     if name == "GetCollectCabin":
         from modules24.island24 import get_collect_cabin_snapshot
         return get_collect_cabin_snapshot(state, ctx)
@@ -534,21 +562,42 @@ def response(name, request, account=None, ctx=None):
                                                          "first_drop_item_data_list": rewards}))
         return {"retcode": 0, "stage_drop_list": stages}
     if name == "GetMainData":
-        main = dict(state["main"])
+        candidate = dict(state, main=dict(state['main']))
+        if 'dormitory' in state:
+            candidate['dormitory'] = dict(state['dormitory'])
+        left = business_clock24.recover_stamina(candidate, ctx)
+        if account is not None and candidate != state:
+            if getattr(account, 'path', None) is not None:
+                account._save(candidate)
+            state['main'].update(candidate['main'])
+            for key in ('stamina_next_at','dorm_overflow_at','dormitory'):
+                if key in candidate:
+                    state[key] = candidate[key]
+                else:
+                    state.pop(key, None)
+        main = dict(candidate["main"])
+        if left is not None:
+            main['stamina_recover_left_time'] = left
+            main['stamina_recover_config_time'] = main.get('stamina_recover_config_time') or 360
         sp_limit = int(main.get("skill_point_limit", 50))
         if int(main.get("skill_point", 0)) < sp_limit and int(main.get("skill_point_recover_left_time", 0)) == 0:
             main["skill_point"] = sp_limit
             state["main"]["skill_point"] = sp_limit
-        types = request.get("type_list") or []
-        if types and 0 not in types and set(types) <= {10}:
-            return {
-                "retcode": 0,
-                "skill_point": main.get("skill_point", sp_limit),
-                "skill_point_recover_left_time": main.get("skill_point_recover_left_time", 0),
-                "skill_point_recover_config_time": main.get("skill_point_recover_config_time", 360),
-                "skill_point_limit": sp_limit,
-                "is_all": False,
-            }
+        types = set(request.get("type_list") or [])
+        # SEA polls STAMINA (7) when the timer expires. A full main snapshot
+        # also makes the storage page tear down and rebuild its equipment grid.
+        if types and types <= {7, 8, 9, 10, 11, 12, 13}:
+            result = {"retcode": 0, "is_all": False}
+            if types & {7, 8, 9}:
+                result.update(stamina=main['stamina'],
+                              stamina_recover_left_time=main.get('stamina_recover_left_time', 0),
+                              stamina_recover_config_time=main.get('stamina_recover_config_time', 360))
+            if types & {10, 11, 12, 13}:
+                result.update(skill_point=main.get('skill_point', sp_limit),
+                              skill_point_recover_left_time=main.get('skill_point_recover_left_time', 0),
+                              skill_point_recover_config_time=main.get('skill_point_recover_config_time', 360),
+                              skill_point_limit=sp_limit)
+            return result
         return {"retcode": 0, **main, "is_all": True}
     if name == "GetPlayerCard":
         from modules24.economy_gacha import _u, _bytes
@@ -570,8 +619,15 @@ def response(name, request, account=None, ctx=None):
     if name == "GetOpenworld":
         return {"retcode": 0, "data_type": request.get("data_type", 0), "cycle": 0}
     if name == "GetConfig":
+        from modules24.avatar_equip import PROMOTE_MAX_TIMES
+        from modules24.sakura24 import JUDGE_WEIGHTS
         return {"retcode": 0, "server_cur_time": business_clock24.timestamp(ctx),
                 **AVATAR_COMBAT_CONFIG, **TEMPLATE["config"],
+                **{f"openworld_judge_para_type{i}":v for i,v in enumerate(JUDGE_WEIGHTS,1)},
+                "stigmata_promote_max_times": PROMOTE_MAX_TIMES,
+                "island_event_refresh_interval": 3600,
+                "week_day_activity_coin_item_id": 7034,
+                "stigmata_title_exp_material_list": [8301,8302,8303,8304],
                 "day_time_offset": business_clock24.DAY_TIME_OFFSET,
                 "scoin_limit": business_clock24.SCOIN_LIMIT,
                 "friends_point_limit": business_clock24.FRIENDS_POINT_LIMIT}

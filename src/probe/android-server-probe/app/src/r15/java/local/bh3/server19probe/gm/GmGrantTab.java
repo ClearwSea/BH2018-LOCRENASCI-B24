@@ -138,6 +138,8 @@ final class GmGrantTab {
             if(!templates()&&(row.optBoolean("saveOnly")||category>0&&!categories[category].equals(row.optString("cat")))) continue;
             if(templates()&&group>=0&&!roles[group].equals(row.optString("group"))) continue;
             if(row.optString("name").toLowerCase(Locale.ROOT).contains(query)
+                ||!templates()&&(row.optString("id").equals(query)
+                    ||row.optString("searchAliases").toLowerCase(Locale.ROOT).contains(query))
                 ||templates()&&row.optString("group").contains(query)) filtered.add(row);
         }
         go(0);

@@ -21,6 +21,18 @@ SRC_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = Path(__file__).resolve().parent
 PROBE = SRC_ROOT / "probe/android-server-probe"
 
+
+def _cache_path(path):
+    """Only Python's cache copy needs extended paths, not Gradle or the SDK."""
+    if os.name != "nt":
+        return path
+    value = str(path.resolve())
+    if value.startswith(("\\\\?\\", "\\\\.\\")):
+        return value
+    if value.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + value[2:]
+    return "\\\\?\\" + value
+
 # Reference hashes (1.9 parity: advisory only, never hard-blocking whole-APK builds)
 SEA_REFERENCE_SHA = "1eb91352b4410aef96727b6b085f69d46f6a55de5d0e52cf15e0b1a4487f9ef8"
 DONOR_REFERENCE_SHA = "41b0dfa3ed7ffb07cee808acab3691c7ada5f28361023b0c88f3b2aa2a2af042"
@@ -330,7 +342,8 @@ def host(stage: Path, temp: Path, manifest: Path, donor: Path, sea: Path, tools_
     gradle_caches = android_root / "gradle-user" / "caches"
     if not gradle_caches.is_dir():
         raise FileNotFoundError(f"离线工具包缺少 Gradle 缓存：{gradle_caches}")
-    shutil.copytree(gradle_caches, cache / "caches", ignore=shutil.ignore_patterns("*.lock", "gc.properties"))
+    shutil.copytree(_cache_path(gradle_caches), _cache_path(cache / "caches"),
+                    ignore=shutil.ignore_patterns("*.lock", "gc.properties"))
     env = os.environ.copy()
     env.update(
         JAVA_HOME=str(next((android_root / "jdk").iterdir())),

@@ -140,6 +140,9 @@ def read_native_catalog(apk_path, names=None):
             if info["class"] != 49:
                 raise ValueError("unexpected table object: " + name)
             _, data = resources.text_asset(raw)
+            if name == 'randomhappeningdata':
+                # SEA includes bare CRs inside several city-event comments.
+                data = data.replace(b'\r', b'')
             reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig")), delimiter="\t")
             catalog[name] = list(reader)
     return catalog

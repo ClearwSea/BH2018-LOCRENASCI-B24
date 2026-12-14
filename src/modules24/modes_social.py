@@ -10,7 +10,7 @@ from modules24 import business_clock24
 from proto24 import encode, iter_fields, varint
 
 MODULE_NAME = "modes_social"
-HANDLED_CMDS = (20, 78, 84, 86, 121, 123, 139, 141, 143, 149, 219, 271, 334, 336, 338, 501, 503, 505, 507, 511, 513, 515, 582, 586, 589, 608, 610, 627, 629, 631)
+HANDLED_CMDS = (20, 78, 84, 86, 121, 123, 139, 141, 143, 149, 219, 271, 334, 336, 338, 503, 505, 507, 582, 586, 589, 608, 610, 627, 629, 631)
 _SIZE_TAG = re.compile(r"<size=\s*\d*\s*>")
 
 
@@ -98,9 +98,14 @@ def _endless_state(state,ctx):
     if not candidates: raise ValueError('missing endless group')
     group=min(candidates,key=lambda row:int(row['groupLevel']))
     saved=state.get('endless_runtime')
-    if not saved or saved['begin']!=begin:
-        if saved:state.setdefault('endless_history',[]).append(saved)
-        saved={'begin':begin,'end':end,'group':int(group['groupLevel']),'progress':0,'max_progress':0,
+    if not saved or saved['begin']<begin:
+        next_id = int(group['groupLevel'])
+        if saved:
+            from modules24.abyss24 import next_group
+            next_id = next_group(state,saved,ctx,group)
+            saved['active'] = None
+            state.setdefault('endless_history',[]).append(saved)
+        saved={'begin':begin,'end':end,'group':next_id,'progress':0,'max_progress':0,
                'progress_time':begin,'active':None,'hp':[],'claimed_floors':[]}
         state['endless_runtime']=saved
     if saved['group'] not in groups: saved['group'] = int(group['groupLevel'])
@@ -125,7 +130,7 @@ def _endless_seed(*parts):
     return int(sha256(':'.join(map(str, parts)).encode()).hexdigest()[:12], 16)
 
 
-def _endless_opponents(uid, current, group, now):
+def _base_opponents(uid, current, group, now):
     begin, end = current['begin'], current['end']
     group_id = current['group']
     floors = int(group['maxLevel'])
@@ -148,6 +153,13 @@ def _endless_opponents(uid, current, group, now):
         yield 900000000 + index, name, progress, progress_time
 
 
+def _endless_opponents(uid,current,group,now):
+    for bot,name,progress,when in _base_opponents(uid,current,group,now):
+        penalty = sum(e['loss'] for e in current.get('target_events',[])
+                      if e['target']==bot and e['until']<=now)
+        yield bot,name,max(0,progress-penalty),when
+
+
 def _global_endless_group(group, ctx):
     return next((row for row in ctx['endless_groups'].values()
                  if row['playerGroup'] == group['playerGroup'] and row.get('isGlobal') == '1'), None)
@@ -159,6 +171,9 @@ def _endless_bot_packets(uid, current, group, now, level, player_tag, brief_tag)
     for bot_uid, name, progress, progress_time in _endless_opponents(uid, current, group, now):
         bot = _u(1, bot_uid) + _u(2, progress) + _u(3, progress_time)
         bot += _u(5, 0) + _u(6, progress) + _u(9, 0) + _u(10, 0)
+        for event in current.get('target_events',[]):
+            if event['target']==bot_uid and now<event['until'] and event['floor']==progress:
+                bot += _bytes(7,_u(1,event['item'])+_u(2,event['until']))
         brief = _u(1, bot_uid) + _bytes(2, name.encode('utf-8')) + _u(3, level)
         brief += _u(4, 101) + _u(5, 1) + _u(7, level)
         result.extend(_bytes(player_tag, bot) + _bytes(brief_tag, brief))
@@ -177,7 +192,10 @@ def endless_data(state,req_bytes,ctx):
     uid=account_uid(state)
     player=_u(1,uid)+_u(2,current['progress'])+_u(3,current['progress_time'])
     # SEA checks presence (not value) before the self entry is inserted.
-    player+=_u(5,0)+_u(6,current['max_progress'])+_u(9,0)+_u(10,0)
+    from modules24 import abyss24
+    player+=_u(5,0)+_u(6,current['max_progress'])+_u(9,0)+_u(10,current.get('reward_progress',0))
+    for key,count in current.get('effects',{}).items():
+        player+=_bytes(4,_u(1,int(key))+_u(2,count))
     result=_u(1,0)+_u(2,int(group['playerGroup']))+_u(3,current['group'])+_u(4,current['begin'])+_u(5,current['end'])+_u(6,current['end'])
     result+=_bytes(7,player)
     main=state['main']; aid=main.get('assistant_avatar_id',0)
@@ -192,7 +210,11 @@ def endless_data(state,req_bytes,ctx):
     top_count = 20 if top_id == current['group'] else 19
     result+=_u(12,uid)+_u(13,0)+_u(14,0)+_u(17,1)+_u(18,top_id)
     result+=_u(19,top_count)+_u(20,0)+_u(21,1)+_u(22,0)+_u(23,0)+_u(25,main['level'])+_u(26,_temperature(group,ctx))
-    return [(140,result)]
+    result+=abyss24.inventory(current,9)
+    packets = [(140,result)]
+    if any(s.get('placement') and not s.get('paid') for s in state.get('endless_history',[])):
+        packets += abyss24.dispatch(state,b'',ctx,145,automatic=True)
+    return packets
 
 
 def endless_top_group(state, req_bytes, ctx):
@@ -211,6 +233,8 @@ def endless_top_group(state, req_bytes, ctx):
         return [(220, _u(1, 1))]
     # Native writer 0x6977c4: player list 2, brief list 3, temperature 5.
     snapshot = {**current, 'group': int(top['groupLevel'])}
+    if snapshot['group']!=current['group']:
+        snapshot.pop('target_events',None)
     payload = _u(1, 0) + _endless_bot_packets(
         account_uid(state), snapshot, top, now, state['main']['level'], 2, 3)
     return [(220, payload + _u(5, _temperature(top, ctx)))]
@@ -233,8 +257,12 @@ def endless_begin(state,req_bytes,ctx):
     if not 1<=len(team)<=3 or len(set(team))!=len(team) or not set(team)<=owned or current['progress']>=int(group['maxLevel']):
         return [(142,_u(1,1))]
     if any(row['avatar_id'] in team and row.get('is_die') for row in current['hp']): return [(142,_u(1,1))]
+    retry = current.get('active') is not None
+    # A restarted client can select another team for the same unpaid floor.
+    # The floor and queued effects remain unchanged until settlement.
     current['active']={'team':team,'floor':current['progress']+1}
-    payload=_u(1,0)+_u(2,current['progress'])+_u(3,current['group'])+_u(6,0)+_u(7,current['max_progress'])
+    payload=_u(1,0)+_u(2,current['progress'])+_u(3,current['group'])+_u(6,int(retry))+_u(7,current['max_progress'])
+    payload+=b''.join(_u(5,int(k)) for k in current.get('effects',{}))
     payload+=_u(8,0)+_u(9,0)+_u(10,0)+_u(11,1)+_u(13,_temperature(group,ctx)//1000)
     state.clear();state.update(work)
     return [(142,payload)]
@@ -262,8 +290,6 @@ def endless_end(state,req_bytes,ctx):
         if last and last['request']==req_bytes.hex():return [(144,bytes.fromhex(last['response']))]
         return [(144,_u(1,1))]
     if status not in (1,2,3,4):
-        current['active'] = None
-        state.clear(); state.update(work)
         return [(144,_u(1,1))]
     saved={r['avatar_id']:r for r in current['hp']}
     team_set = set(active['team'])
@@ -279,6 +305,7 @@ def endless_end(state,req_bytes,ctx):
                     'is_die':is_die,'next_recover_time':next_recover}
     current['hp']=list(saved.values())
     reward_changed=False
+    current['effects'] = {k:v-1 for k,v in current.get('effects',{}).items() if v>1}
     if status==1:
         floor=active['floor'];current['progress']=floor;current['max_progress']=max(current['max_progress'],floor);current['progress_time']=now
         if floor not in current['claimed_floors']:
@@ -292,6 +319,8 @@ def endless_end(state,req_bytes,ctx):
     current['active']=None;current['last_end']={'request':req_bytes.hex(),'response':response.hex()}
     packets=[(144,response)]
     if reward_changed:
+        from modules24.abyss24 import first_item
+        packets += first_item(current,ctx,floor)
         from modules24.native_metadata import stage_sync
         packets += [p for p in stage_sync(work) if p[0] in (11,27)]
     state.clear();state.update(work)
@@ -906,13 +935,9 @@ def register(registry, helpers):
     registry[143] = endless_end
     registry[149] = endless_hp
     registry[219] = endless_top_group
-    registry[501] = openworld_data
     registry[503] = openworld_story_accept
     registry[505] = openworld_story_progress
     registry[507] = openworld_story_reward
-    registry[511] = openworld_stage
-    registry[513] = openworld_begin
-    registry[515] = openworld_end
     registry[271] = assistant_avatar
     registry[582] = player_card_change
     registry[586] = reject_card_send

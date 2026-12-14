@@ -42,6 +42,8 @@ final class GmData {
                 if(row!=null) {
                     String prevIcon=item.optString("icon",images.optString(item.optString("name")));
                     if(!prevIcon.isEmpty()) item.put("icon",prevIcon);
+                    // Live titles are for display. Keep the packaged material aliases searchable.
+                    item.put("searchAliases",item.optString("name"));
                     item.put("name",row.optString("name",item.optString("name")));
                     item.put("cat",row.optString("kind",item.optString("cat")));
                     item.put("limit",row.optInt("limit",item.optInt("limit")));

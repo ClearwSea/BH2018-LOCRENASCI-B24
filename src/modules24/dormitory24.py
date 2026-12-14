@@ -8,7 +8,7 @@ from modules24.battle_stage import _fields, _repeated_uint, _message_field, _uin
 from modules24 import business_clock24
 
 MODULE_NAME = 'dormitory24'
-HANDLED_CMDS = (701, 703, 705, 707, 709, 711, 713, 719, 721, 723, 725, 727, 729, 731, 735, 743, 780)
+HANDLED_CMDS = (701, 703, 705, 707, 709, 711, 713, 715, 717, 719, 721, 723, 725, 727, 729, 731, 735, 741, 743, 745, 747, 749, 780)
 
 HOUSE_ID = 101
 # SEA dormitoryroomdata.RoomInitialFurnitureList, in the native row order.
@@ -158,10 +158,13 @@ def _house(state, house_id=HOUSE_ID):
     residents = state.get('dormitory', {}).get('room_avatars', {})
     layouts = state.get('dormitory', {}).get('room_furniture', {})
     house = _houses(state)[str(house_id)]
+    names = state.get('dormitory', {}).get('names', {})
     rooms = [encode('DormRoom', {'id': room_id,
+              **({'name': names[str(room_id)]} if str(room_id) in names else {}),
               'furniture_list': [_furniture(row) for row in layouts.get(str(room_id), INITIAL_LAYOUT.get(room_id, ()))],
               'avatar_list': residents.get(str(room_id), [])}) for room_id in house['rooms']]
-    return encode('DormHouse', {'id': house_id, 'level': house['level'], 'room_list': rooms})
+    return encode('DormHouse', {'id': house_id, 'level': house['level'], 'room_list': rooms,
+                  **({'name': names[str(house_id)]} if str(house_id) in names else {})})
 
 
 def _sync_furniture(state, ids, removed_materials=()):
@@ -214,7 +217,7 @@ def dorm_data(state, request, catalog=None, ctx=None):
         'power_recover_left_time': left_time, 'power_recover_config_time': DORM_POWER_RECOVER_INTERVAL,
         'base_power_limit': power_limit, 'power_limit': power_limit,
         'power_recovery': 360, 'base_power_recovery': 360,
-        'is_can_store_stamina': True,
+        'is_can_store_stamina': bool(_storage(dorm, catalog, ctx)[1]),
         **({'level_up_facility_type': upgrade['type'], 'level_up_end_time': upgrade['end_time']} if upgrade else {}),
         'store_stamina': dorm.get('store_stamina', 0),
     })
@@ -227,6 +230,9 @@ def dorm_data(state, request, catalog=None, ctx=None):
     return {
         'retcode': 0, 'data_type': selector, 'house_list': [_house(state, int(identity)) for identity in sorted(_houses(state), key=int)],
         'depot_furniture_list': _depot_rows(state), 'facility_data': energy,
+        'finish_talk_plot_id_list': dorm.get('talks', []),
+        'event_list': [_uint(1,int(a))+b''.join(_uint(2,i) for i in events)
+                       for a,events in dorm.get('events',{}).items() if events],
         **display,
         **({'level_up_house_id': house_upgrade['house_id'], 'level_up_end_time': house_upgrade['end_time']}
            if house_upgrade else {}),
@@ -259,6 +265,242 @@ def _unlocked_qavatars(state, catalog):
                     if row.get('Unlock') == '1' and
                     (int(row['SetID']) in owned_sets or row.get('InitialUnlock') == '1'))
     return {identity for identity in unlocked if identity in dorm_rows}
+
+
+def _storage(dorm, catalog, ctx):
+    level = dorm.get('facility_levels', {}).get('9', 1)
+    row = (catalog or {}).get('dormitoryfacilityleveldata', {}).get((9, level))
+    today = business_clock24.today(ctx).isoformat()
+    return row, (row and dorm.get('store_day') != today and
+                 dorm.get('store_stamina', 0) < int(row['OperationReward']))
+
+
+def _transfer(state, raw, ctx, claim):
+    reply = 750 if claim else 748
+    def fail(code):
+        return [(reply, _uint(1, code))]
+    fields = _fields(raw)
+    if (not claim and fields) or (claim and (len(fields) != 1 or fields[0][:2] != (1,0))):
+        return fail(1)
+    catalog = ctx['growth_catalog']
+    _finish_facility_upgrade(state, ctx)
+    dorm = state.setdefault('dormitory', {})
+    row, allowed = _storage(dorm, catalog, ctx)
+    if not row:
+        return fail(2)
+    saved = dorm.get('store_stamina', 0)
+    main = state['main']
+    if claim:
+        amount = _scalar(fields, 1)
+        if not amount or saved < amount or main['stamina'] + amount > 999:
+            return fail(3)
+        level = dorm.get('facility_levels', {}).get('7', 1)
+        limit = int(catalog['dormitoryfacilityleveldata'][(7,level)]['EnergyLimitBonus'])
+        power, _ = _recover_dorm_power(dorm, limit, business_clock24.timestamp(ctx))
+        cost = amount * int(row['OperationEnergyCost'])
+        if power < cost:
+            return fail(4)
+        dorm.update(power=power-cost, store_stamina=saved-amount)
+        main['stamina'] += amount
+    else:
+        space = int(row['OperationReward']) - saved
+        if space <= 0:
+            return fail(5)
+        if not allowed:
+            return fail(3)
+        amount = min(space, int(row['StaminaStorage']))
+        if amount <= 0 or main['stamina'] < amount:
+            return fail(4)
+        main['stamina'] -= amount
+        dorm.update(store_stamina=saved+amount, store_day=business_clock24.today(ctx).isoformat())
+    update = encode('GetMainDataRsp', dict(retcode=0,is_all=False,stamina=main['stamina']))
+    facility = dorm_data(state, {'data_type':2}, catalog, ctx)
+    return [(11, update), (702, encode('GetDormDataRsp', facility))] + fail(0)
+
+
+def _rename(state, raw, ctx):
+    import unicodedata
+    fields = _fields(raw)
+    house, room = _scalar(fields, 1), _scalar(fields, 2)
+    def reply(code):
+        return [(716, _uint(1, code))]
+    houses = _houses(state)
+    if str(house) not in houses:
+        return reply(2)
+    if room and room not in houses[str(house)]['rooms']:
+        return reply(3)
+    values = [v for n,w,v in fields if (n,w) == (3,2)]
+    if len(values) != 1:
+        return reply(4)
+    try:
+        name = values[0].decode('utf8').strip()
+    except UnicodeError:
+        return reply(4)
+    if not 1 <= len(name) <= 12 or any(ch in '<>' or unicodedata.category(ch)[0]=='C' for ch in name):
+        return reply(4)
+    names = state.setdefault('dormitory', {}).setdefault('names', {})
+    key = str(room or house)
+    if any(k != key and v == name for k,v in names.items()):
+        return reply(6)
+    names[key] = name
+    return [(704, _uint(1,0)+_message_field(2,_house(state,house)))] + reply(0)
+
+
+# Role predicates from the SEA DormitoryTalkEvent script. The client checks
+# furniture and animation predicates before reporting the finished plot.
+_TALK_ROLES = {
+    100101:(1,2),100102:(1,4),100103:(1,3),100104:(1,5),100105:(1,3),100106:(1,4),
+    100201:(2,),100202:(2,3),100203:(2,1),100204:(2,),100310:(3,1),100311:(3,1),
+    100312:(3,),100404:(4,2),100501:(5,1),100502:(5,1),100503:(5,1),100504:(5,2),
+    100601:(6,),100602:(6,),100605:(6,2),100606:(6,3),100607:(6,3),110101:(101,),
+    110102:(101,2),110103:(101,3),110104:(101,102),110201:(102,),110202:(102,1),
+    110203:(102,5),110204:(102,101),110205:(2,102),
+    # Additional plots retained only in DormitoryTalkDialogData, by speaker.
+    100301:(3,5),100302:(3,1),100303:(3,5),100304:(3,1),100305:(3,1),
+    100306:(3,),100307:(3,4),100308:(3,2),100309:(3,1),100401:(4,5),
+    100402:(4,2),100403:(4,2),100603:(6,1),100604:(6,4),110105:(101,1),
+}
+
+
+def _residents(state, ctx):
+    rooms = state.get('dormitory',{}).get('room_avatars',{})
+    unlocked = _unlocked_qavatars(state,ctx['growth_catalog'])
+    return {a for ids in rooms.values() for a in ids if a in unlocked}
+
+
+def record_dorm_win(state, team, leveled, ctx):
+    if not ctx.get('dorm_events'):
+        return
+    dorm = state.setdefault('dormitory',{})
+    wins = dorm.setdefault('wins',{})
+    for avatar in set(team):
+        wins[str(avatar)] = wins.get(str(avatar),0)+1
+    dorm['wins_since_event'] = min(5,dorm.get('wins_since_event',0)+1)
+    triggers = {6} if leveled else set()
+    if dorm['wins_since_event'] >= 5:
+        triggers.add(1)
+    if not triggers:
+        return
+    residents = _residents(state,ctx)
+    for row in ctx['dorm_weights']:
+        event = int(row['EventID'])
+        info = ctx['dorm_events'].get(event)
+        if not info or int(info['PreconditionID']) not in triggers or int(row['Weight'])<=0:
+            continue
+        for avatar in sorted(residents):
+            role = int(ctx['growth_catalog']['dormitoryavatarconfig'][avatar]['RoleID'])
+            if int(row['RoleID'])!=role or int(row['AvatarID']) not in (0,avatar):
+                continue
+            pending = dorm.setdefault('events',{})
+            if any(event in ids for ids in pending.values()):
+                break
+            pending.setdefault(str(avatar),[]).append(event)
+            if int(info['PreconditionID'])==1:
+                dorm['wins_since_event']=0
+            triggers.remove(int(info['PreconditionID']))
+            break
+
+
+def _roll(state, avatar, ctx):
+    catalog = ctx['growth_catalog']
+    meta = catalog['avatarmemoirdata'].get(avatar) or catalog['stigmatamemoirdata'][avatar]
+    dorm = state.setdefault('dormitory',{})
+    entry = dorm.setdefault('rolls',{}).setdefault(str(avatar),{'taken':[], 'progress':0})
+    claimed = {r['mission_id'] for r in state['mission_list'] if r.get('status')==5}
+    gear = {i['id'] for key in ('weapon_list','stigmata_list') for i in state[key]}
+    stars = {r['avatar_id']:r.get('star',0) for r in state['avatar_list']}
+    completed = set(entry.get('completed',[]))
+    for mid, row in ctx.get('roll_tasks',{}).get(avatar,()):
+        mission = ctx['roll_conditions'].get(mid)
+        done = mid in claimed
+        if mission:
+            way, goal = int(mission['finishWay']), int(mission['totalProgress'])
+            if way==24:
+                done |= stars.get(int(mission['finishParaInt']),0)>=goal
+            elif way==26:
+                done |= any(a['avatar_id']==int(mission['finishParaInt']) and a.get('star') and
+                            a.get('level',0)>=goal for a in state['avatar_list'])
+            elif way==185:
+                done |= len(gear.intersection(int(i) for i in mission['finishParaStr'].split(',') if i))>=goal
+            elif way==201:
+                done |= dorm.get('wins',{}).get(str(avatar),0)>=goal
+        if done:
+            completed.add(mid)
+    entry['completed'] = sorted(completed)
+    points = sum(int(row['ProcessReward']) for mid,row in ctx.get('roll_tasks',{}).get(avatar,())
+                 if mid in completed)
+    entry['progress'] = min(int(meta['MaxProcess']),max(entry['progress'],points))
+    return entry, {int(i) for i in meta['RewardGroupList'].split(',') if i}
+
+
+def _finish(state, raw, ctx, cmd):
+    from modules24.economy_gacha import InventoryFull
+    def fail(code):
+        return [(cmd+1,_uint(1,code))]
+    fields = _fields(raw)
+    first = _scalar(fields,1)
+    work = deepcopy(state)
+    dorm = work.setdefault('dormitory',{})
+    if cmd==745:
+        group = _scalar(fields,2)
+        if first not in _unlocked_qavatars(work,ctx['growth_catalog']):
+            return fail(2)
+        entry, groups = _roll(work,first,ctx)
+        row = ctx['roll_rewards'].get(group)
+        if group not in groups or not row:
+            return fail(3)
+        if group in entry['taken']:
+            return fail(5)
+        if entry['progress'] < int(row['NeedProcess']):
+            return fail(4)
+        entry['taken'].append(group)
+        reward = int(row['RewardId'])
+        if row['RewardType']=='2' and reward==first:
+            # The type-2 benefit is admission itself, never an item with the same ID.
+            reward = 0
+        elif row['RewardType']!='1':
+            return fail(3)
+    elif cmd==741:
+        avatars = _repeated_uint(fields,2)
+        plot = ctx['dorm_talks'].get(first)
+        if first in dorm.get('talks',[]):
+            return fail(3)
+        if not plot or first not in _TALK_ROLES or len(set(avatars))!=len(avatars) or not set(avatars)<=_residents(work,ctx):
+            return fail(2)
+        roles = [int(ctx['growth_catalog']['dormitoryavatarconfig'][a]['RoleID']) for a in avatars]
+        if Counter(roles)!=Counter(_TALK_ROLES[first]) or not any(
+                set(avatars)<=set(ids) for ids in dorm['room_avatars'].values()):
+            return fail(2)
+        reward = int(plot['reward'])
+        dorm.setdefault('talks',[]).append(first)
+    else:
+        avatar = _scalar(fields,2)
+        pending = dorm.get('events',{}).get(str(avatar),[])
+        if first not in pending or avatar not in _residents(work,ctx):
+            return fail(2)
+        reward = int(ctx['dorm_events'][first]['RewardID'])
+        pending.remove(first)
+    payload = _uint(1,0)
+    packets = []
+    if reward:
+        try:
+            wire, packets = ctx['grant_reward'](work,ctx['resolve_reward'](reward))
+        except (InventoryFull,KeyError,ValueError):
+            return fail(1)
+        payload += _message_field(2,wire)
+    if cmd==745:
+        packets.append((744,encode('GetAvatarRollDataRsp',dict(retcode=0,is_all=False,
+                       roll_list=[_roll_wire(work,first,ctx)]))))
+    else:
+        packets.append((702,encode('GetDormDataRsp',dorm_data(work,{},ctx['growth_catalog'],ctx))))
+    state.update(work)
+    return packets+[(cmd+1,payload)]
+
+
+def _roll_wire(state, avatar, ctx):
+    entry, _ = _roll(state,avatar,ctx)
+    return (_uint(1,avatar)+_uint(2,entry['progress'])+
+            b''.join(_uint(3,g) for g in entry['taken'])+_uint(4,1))
 
 
 def register(registry, helpers):
@@ -596,9 +838,8 @@ def register(registry, helpers):
             if not is_all:
                 identities.intersection_update(selected)
             # AvatarRoll writer 0xf631a0: id 1/0, progress 2/0,
-            # taken groups 3/0, is_unlock 4/0. Progress starts at zero.
-            rows = [_uint(1, identity) + _uint(2, 0) + _uint(4, 1)
-                    for identity in sorted(identities)]
+            # taken groups 3/0, is_unlock 4/0.
+            rows = [_roll_wire(state, identity, ctx) for identity in sorted(identities)]
             payload = encode('GetAvatarRollDataRsp', {
                 'retcode': 0, 'roll_list': rows, 'is_all': is_all,
             })
@@ -738,6 +979,11 @@ def register(registry, helpers):
     registry[709] = unlock_house
     registry[711] = set_avatars
     registry[713] = level_up_house
+    registry[715] = _rename
+    for cmd in (717,741,745):
+        registry[cmd] = lambda s,b,c,cmd=cmd: _finish(s,b,c,cmd)
+    registry[747] = lambda s,b,c: _transfer(s,b,c,False)
+    registry[749] = lambda s,b,c: _transfer(s,b,c,True)
     registry[719] = history_query
     registry[721] = buy_furniture
     registry[723] = lambda state, request, ctx: facility_upgrade(state, request, ctx)

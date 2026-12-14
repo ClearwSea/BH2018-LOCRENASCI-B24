@@ -2,7 +2,8 @@
 from proto24 import encode, iter_fields, read_varint, varint
 
 MODULE_NAME = "avatar_equip"
-HANDLED_CMDS = (26, 29, 31, 35, 37, 39, 50, 154, 179, 191, 193, 195, 248, 913, 915)
+PROMOTE_MAX_TIMES = 10
+HANDLED_CMDS = (26, 29, 31, 33, 35, 37, 39, 50, 74, 135, 154, 179, 191, 193, 195, 248, 332, 578, 913, 915, 927)
 
 
 def load_growth_catalog(apk_path):
@@ -322,6 +323,69 @@ def refine_stigmata(state, raw, ctx):
     return packets
 
 
+def promote_stigmata_rune(state, raw, ctx):
+    """332 improves one existing rune. It never creates a pending reroll."""
+    from copy import deepcopy
+    import secrets
+
+    def reply(code):
+        return [(333, b'\x08' + varint(code))]
+
+    try:
+        fields = list(iter_fields(raw))
+        if len(fields) != 1 or fields[0][:2] != (1, 0):
+            return reply(1)
+        uid = fields[0][2]
+        item = next((x for x in state['stigmata_list'] if x['unique_id'] == uid), None)
+        if not uid or item is None:
+            return reply(2)
+        if not item.get('is_affix_identify', True):
+            return reply(4)
+        used = item.get('promote_times', 0)
+        if type(used) is not int or used < 0:
+            return reply(1)
+        if used >= PROMOTE_MAX_TIMES:
+            return reply(6)
+        catalog = ctx['growth_catalog']
+        meta = catalog['stigmatadata'][item['id']]
+        affix = state.get('stigmata_affixes', {}).get(str(uid))
+        if (not affix or int(meta['canRefine']) != 1 or affix['wait_select_rune_list']
+                or not 1 <= len(affix['rune_list']) <= affix['slot_num'] <= 2):
+            return reply(5)
+        choices = []
+        for index, rune in enumerate(affix['rune_list']):
+            if rune['rune_id'] not in catalog['affixlist'] or not 0 <= rune['strength_percent'] <= 100:
+                return reply(5)
+            if rune['strength_percent'] < 100:
+                choices.append(index)
+        if not choices:
+            return reply(5)
+        tree = catalog['affixtreenode'][int(meta['affixTreeId'])]
+        costs = {}
+        for pair in tree['refineCost_core'].split(','):
+            mid, num = map(int, pair.split(':'))
+            if mid <= 0 or num <= 0:
+                return reply(1)
+            costs[mid] = costs.get(mid, 0) + num
+        preview = deepcopy(state)
+        stacks = {m['id']: m for m in preview['material_list']}
+        if any(mid not in stacks or stacks[mid]['num'] < num for mid, num in costs.items()):
+            return reply(3)
+        for mid, num in costs.items():
+            stacks[mid]['num'] -= num
+        # The SEA material promises a small increase but specifies no roll size.
+        # Use one percentage step of the existing 0..100 scale.
+        target = preview['stigmata_affixes'][str(uid)]['rune_list'][secrets.choice(choices)]
+        target['strength_percent'] += 1
+        next(x for x in preview['stigmata_list'] if x['unique_id'] == uid)['promote_times'] = used + 1
+        packets = equipment_snapshot(preview, b'', {}) + reply(0)
+    except (KeyError, TypeError, ValueError, OverflowError, IndexError):
+        return reply(1)
+    state.update(stigmata_affixes=preview['stigmata_affixes'], material_list=preview['material_list'],
+                 stigmata_list=preview['stigmata_list'])
+    return packets
+
+
 def select_stigmata_rune(state, raw, ctx):
     from copy import deepcopy
     values = _request_scalars(raw); uid = values.get(1, 0); select = values.get(2, 0)
@@ -335,6 +399,28 @@ def select_stigmata_rune(state, raw, ctx):
     packets = equipment_snapshot(preview, b'', {}) + [(196, b'\x08\x00')]
     state.clear(); state.update(preview)
     return packets
+
+
+def protect_equipment(state, raw, ctx):
+    from modules24.battle_stage import _fields, _scalar, _repeated_uint, _uint
+    fields = _fields(raw)
+    flag = _scalar(fields, 1)  # false can be omitted by protobuf
+    if flag > 1 or sum(n == 1 for n, _, _ in fields) > 1 or any(n not in (1,2,3) for n,_,_ in fields):
+        return [(75, _uint(1, 1))]
+    targets, seen = [], set()
+    for tag, name in ((2, 'weapon_list'), (3, 'stigmata_list')):
+        inventory = {item['unique_id']: item for item in state[name]}
+        for uid in _repeated_uint(fields, tag):
+            if not uid or uid in seen or uid not in inventory:
+                return [(75, _uint(1, 2))]
+            seen.add(uid)
+            targets.append(inventory[uid])
+    if not targets:
+        return [(75, _uint(1, 1))]
+    for item in targets:
+        item['is_protected'] = bool(flag)
+        item['cancel_protect_time'] = 0
+    return equipment_snapshot(state, b'', {}) + [(75, _uint(1, 0))]
 
 
 def disjoin_equipment(state, req_bytes, ctx):
@@ -766,7 +852,174 @@ def dress_equipment(state, req_bytes, ctx):
     return [(25, avatar_packet), (27, equipment_packet), (40, b'\x08\x00')]
 
 
+def exchange_weapons(state, raw, ctx):
+    from copy import deepcopy
+    from modules24.battle_stage import _uint
+    def reply(code):
+        return [(136, _uint(1, code))]
+    if sorted((n,w) for n,w,_ in iter_fields(raw)) != [(1,0),(2,0)]:
+        return reply(2)
+    values = _request_scalars(raw)
+    ids = values[1], values[2]
+    work = deepcopy(state)
+    owners = {a['avatar_id']:a for a in work['avatar_list'] if a.get('star',0)}
+    if ids[0] == ids[1] or any(i not in owners for i in ids):
+        return reply(2)
+    weapons = [owners[i].get('weapon_unique_id',0) for i in ids]
+    if not all(weapons) or weapons[0] == weapons[1]:
+        return reply(3)
+    # Validate both destinations with the ordinary dress rules on a private copy.
+    for identity in ids:
+        owners[identity]['weapon_unique_id'] = 0
+    for identity, uid in zip(ids, reversed(weapons)):
+        body = _uint(1,identity)+_uint(2,1)+_uint(3,uid)
+        packets = dress_equipment(work,body,ctx)
+        code = _request_scalars(dict(packets)[40])[1]
+        if code:
+            return reply(4 if code == 6 else 3)
+    state['avatar_list'] = work['avatar_list']
+    return [(n,b) for n,b in packets if n != 40] + reply(0)
+
+
+def _sell(state, raw, ctx):
+    from copy import deepcopy
+    from decimal import Decimal
+    from modules24 import business_clock24, island_data24
+    from modules24.battle_stage import _uint
+    def fail(code):
+        return [(34, _uint(1,code))]
+    outer = list(iter_fields(raw))
+    if len(outer) != 1 or outer[0][:2] != (1,2):
+        return fail(1)
+    parts = list(iter_fields(outer[0][2]))
+    if not 1 <= len(parts) <= 100:
+        return fail(1)
+    work = deepcopy(state)
+    worn = {a.get(slot) for a in work['avatar_list'] for slot in SLOTS.values()}
+    special = {i for ids in island_data24.GRAND_KEY_WEAPONS.values() for i in ids}
+    seen, removed, total = set(), bytearray(), Decimal(0)
+    for n,w,part in parts:
+        if (n,w) != (1,2):
+            return fail(1)
+        desc = _request_scalars(part)
+        kind, uid = desc.get(1), desc.get(2)
+        if kind not in (3,4) or not uid or desc.get(3,1) != 1:
+            return fail(1)
+        if uid in seen:
+            return fail(4)
+        seen.add(uid)
+        key, table = ('weapon_list','weapondata') if kind == 3 else ('stigmata_list','stigmatadata')
+        item = next((r for r in work[key] if r['unique_id']==uid),None)
+        if not item:
+            return fail(2)
+        if uid in worn:
+            return fail(3)
+        if item.get('is_protected'):
+            return fail(5)
+        if kind == 3 and item['id'] in special:
+            return fail(10)
+        # In 2.4 the current facility handlers store avatar IDs, not gear UIDs.
+        if any(v.get('equipment_unique_id')==uid for v in
+               work.get('dormitory',{}).get('facility_work',{}).values()):
+            return fail(11)
+        row = ctx['growth_catalog'][table][item['id']]
+        if Decimal(row['sellPriceBase']) <= 0:
+            return fail(9)
+        total += Decimal(row['sellPriceBase']) + (item['level']-1)*Decimal(row['sellPriceAdd'])
+        work[key].remove(item)
+        if kind == 4:
+            work.get('stigmata_affixes',{}).pop(str(uid),None)
+        removed.extend(_msg(kind-2,varint(uid)))
+    coins = int(total)
+    if coins <= 0 or work['main']['scoin']+coins > business_clock24.SCOIN_LIMIT:
+        return fail(9)
+    work['main']['scoin'] += coins
+    packets = [(28,bytes(removed))] + _growth_packets(work,(34,_uint(1,0)+_uint(2,coins)))
+    state.update(work)
+    return packets
+
+
+def _synthesize(state, raw, ctx):
+    from copy import deepcopy
+    from modules24.battle_stage import _uint
+    from modules24.economy_gacha import InventoryFull, _empty_reward
+    def fail(code):
+        return [(579,_uint(1,code))]
+    rows = list(iter_fields(raw))
+    if sorted((n,w) for n,w,_ in rows) != [(1,2),(2,2)]:
+        return fail(2)
+    parts = {n:_request_scalars(v) for n,_,v in rows}
+    mat = parts.get(1,{})
+    target = parts.get(2,{})
+    mid = mat.get(1)
+    recipe = ctx.get('equip_recipes',{}).get(mid)
+    if not recipe:
+        return fail(2)
+    output, cost = int(recipe['Equipment']), int(recipe['cost'])
+    cat = ctx['growth_catalog']
+    kind = next((k for k,t in ((1,'materialdata'),(3,'weapondata'),(4,'stigmatadata')) if output in cat[t]),None)
+    if not kind or cost <= 0 or target.get(1)!=kind or target.get(2)!=output:
+        return fail(2)
+    amount = mat.get(2, 0)
+    count, extra = divmod(amount,cost)
+    if extra or not 1 <= count <= 99 or target.get(3) != count:
+        return fail(2)
+    work = deepcopy(state)
+    source = next((r for r in work['material_list'] if r['id']==mid),None)
+    if not source or source['num'] < amount:
+        return fail(2)
+    source['num'] -= amount
+    try:
+        ctx['grant_reward_no_sync'](work,_empty_reward([(output,0,count)]))
+    except InventoryFull:
+        return fail(3)
+    item = _uint(1,kind)+_uint(2,output)+_uint(3,count)
+    # Field 2 is an EquipmentItemList (field 1), not an EquipmentItem.
+    packets = _growth_packets(work,(579,_uint(1,0)+_msg(2,_msg(1,item))))
+    state.update(work)
+    return packets
+
+
+def _transform(state, raw, ctx):
+    from copy import deepcopy
+    from modules24.battle_stage import _uint
+    from modules24.economy_gacha import InventoryFull, _empty_reward
+    def fail(code):
+        return [(928,_uint(1,code))]
+    req = _request_scalars(raw)
+    identity, count = req.get(1), req.get(2,0)
+    lookup = ctx['gacha_avatar_fragments']
+    mid = identity
+    if mid not in lookup or count <= 0:
+        return fail(1)
+    work = deepcopy(state)
+    aid = int(lookup[mid]['avatarID'])
+    avatar = next((r for r in work['avatar_list'] if r['avatar_id']==aid),None)
+    if not avatar or avatar.get('star',0) < 5:
+        return fail(2)
+    if avatar.get('fragment',0)<count:
+        return fail(3)
+    row = ctx['gacha_fragment_rows'][mid]
+    output, amount = int(row['returnMaterialID']), int(row['returnNum'])*count
+    if not output or amount<=0:
+        return fail(1)
+    avatar['fragment'] -= count
+    try:
+        ctx['grant_reward_no_sync'](work,_empty_reward([(output,0,amount)]))
+    except InventoryFull:
+        return fail(4)
+    packets = _growth_packets(work,(928,_uint(1,0)+_uint(2,output)+_uint(3,amount)))
+    state.update(work)
+    return packets
+
+
 def register(registry, helpers):
+    registry[33] = _sell
+    registry[135] = exchange_weapons
+    registry[578] = _synthesize
+    registry[927] = _transform
+    registry[74] = protect_equipment
+    registry[332] = promote_stigmata_rune
     for cmd, handler in ((26, equipment_snapshot), (29, star_up), (31, equipment_power_up), (35, grow_avatar), (37, equipment_evo), (39, dress_equipment), (50, skill_up), (154, add_goodfeel), (179, disjoin_equipment), (191, identify_stigmata), (193, refine_stigmata), (195, select_stigmata_rune), (248, set_dress), (913, gal_trigger), (915, take_gal_trigger)):
         if cmd in registry:
             raise ValueError("duplicate command %s" % cmd)

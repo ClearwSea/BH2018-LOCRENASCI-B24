@@ -105,7 +105,6 @@ def mission_data(state, req_bytes, ctx):
     duty = _mission_duty(state, ctx, create=False)
     payload = {
         "retcode": 0,
-        "mission_list": [encode("Mission", row) for row in state["mission_list"]],
         "daily_duty_point": duty.get("daily_duty_point", 0),
         "has_take_daily_duty_id_list": duty.get("has_take_daily_duty_id_list", []),
         "weekly_duty_point": duty.get("weekly_duty_point", 0),
@@ -113,6 +112,10 @@ def mission_data(state, req_bytes, ctx):
         "is_all": True,
         "is_in_activity": duty.get("is_in_activity", False),
     }
+    if ctx.get('steps'):
+        from modules24.progress24 import project_missions
+        payload['challenge_mission'] = project_missions(state,ctx)
+    payload['mission_list'] = [encode('Mission',r) for r in state['mission_list']]
     return [(113, encode("GetMissionDataRsp", payload))]
 
 # Configuration is supplied by the integration layer. See ROUND-14-B.md.
@@ -175,16 +178,23 @@ def mission_reward(state, req_bytes, ctx):
     mission_id = _request_uints(req_bytes).get(1, 0)
     work = deepcopy(state)
     _synchronize_missions(work, ctx)
+    rid = None
+    if ctx.get('steps'):
+        from modules24.progress24 import project_missions, mission_reward_id
+        project_missions(work,ctx)
+        rid = mission_reward_id(work,ctx,mission_id)
+        if rid == 0:
+            return [(115,_u(1,3)+_u(3,mission_id))]
     rows = [row for row in work["mission_list"] if row.get("mission_id") == mission_id]
     if len(rows) != 1 or rows[0].get("status") != 3 or rows[0].get("progress", 0) < 1:
         return [(115, _u(1, 3) + _u(3, mission_id))]
     configs = ctx.get("mission_rewards")
-    if configs is None or mission_id not in configs:
+    if rid is None and (configs is None or mission_id not in configs):
         raise ValueError("missing SEA mission reward configuration")
     eligible = ctx.get("mission_eligible")
-    if callable(eligible) and not eligible(work, mission_id):
+    if rid is None and callable(eligible) and not eligible(work, mission_id):
         return [(115, _u(1, 3) + _u(3, mission_id))]
-    reward = configs[mission_id]
+    reward = ctx['resolve_reward'](rid) if rid else configs[mission_id]
     try:
         encoded, sync = _grant(work, reward, ctx)
     except InventoryFull:
@@ -202,6 +212,15 @@ def mission_reward(state, req_bytes, ctx):
                 raise ValueError("duty points overflow")
     snapshot = mission_data(work, b"", ctx)
     reply = _u(1, 0) + _bytes(2, encoded) + _u(3, mission_id)
+    if ctx.get('growth_catalog') and ctx.get('roll_tasks'):
+        from modules24 import dormitory24 as dorm
+        affected = {a for a, tasks in ctx['roll_tasks'].items()
+                    if any(mid == mission_id for mid, _ in tasks)}
+        if affected:
+            affected &= dorm._unlocked_qavatars(work,ctx['growth_catalog'])
+            if affected:
+                snapshot.insert(0,(744,dorm.encode('GetAvatarRollDataRsp',dict(
+                    retcode=0,is_all=False,roll_list=[dorm._roll_wire(work,a,ctx) for a in sorted(affected)]))))
     state.clear()
     state.update(work)
     return snapshot + [(115, reply)] + sync
@@ -375,6 +394,11 @@ def buy_goods(state, req_bytes, ctx):
         _, sync = _grant(work, _empty_reward([(identity,level,num)]), ctx)
     except InventoryFull:
         return reward_error(203, req_bytes)
+    if costs.get(7032) and identity in ctx.get('shop_stigmata',{}):
+        work.setdefault('extra_progress',{})['fragment_exchange'] = 1
+    if gid==208 and identity==10211:
+        totals = work.setdefault('openworld_runtime',dict(cycle=1,avatars=[],active=None)).setdefault('exchange_counts',{})
+        totals[str(gid)] = totals.get(str(gid),0)+1
     records[record_key] = count + 1
     reply = b''.join(_u(i,v) for i,v in enumerate((0,sid,gid,count+1,identity,level,num),1))
     state.clear(); state.update(work)
@@ -410,7 +434,9 @@ def gacha_display(state, req_bytes, ctx):
     focused = b''
     expansion = b''
     if enabled.get(focused_key):
+        from modules24.player_actions import wish_data
         focused = _bytes(1, common(SUPPLY_THEMES[focused_key][1], images.get(focused_key, 'SpriteOutput/GachaImg/IconZB'))) + _u(2,280) + _u(3,1102) + _u(4,2147483647) + _u(5,1)
+        focused += wish_data(state,ctx)
     if enabled.get(expansion_key):
         expansion = (_bytes(1, common(SUPPLY_THEMES[expansion_key][1], images.get(expansion_key, 'SpriteOutput/GachaImg/IconZJ'))) +
                      _u(2,280) + _u(3,1103) + _u(4,1103) + _u(5,1) + _u(6,1) +
@@ -473,6 +499,179 @@ def _grant_avatar_item(state, item, ctx):
     return 0
 
 
+# Offline exchange amounts mirror server19_exchange. The SEA client supplies
+# no server price table. Keep its 9999 display ceiling as a real daily counter.
+_EXCHANGES = {12: ('scoin',100,100000), 16: ('stamina',100,100), 52: ('skill_point',10,20)}
+_EXCHANGE_LIMIT = 9999
+
+
+def exchange(state, raw, ctx, cmd):
+    from modules24.native_missions import record_growth_event
+    def reply(code):
+        return [(cmd+1,_u(1,code))]
+    if raw:
+        return reply(1)
+    info = cmd in _EXCHANGES
+    key, cost, amount = _EXCHANGES[cmd if info else cmd-2]
+    today = business_clock24.today(ctx)
+    runtime = state.get('exchange_runtime',{})
+    day = business_clock24.retained_date(runtime.get('day'),today).isoformat()
+    if runtime.get('day') != day:
+        runtime = {'day':day}
+    used = runtime.get(key,0)
+    if type(used) is not int or used<0:
+        return reply(1)
+    if info:
+        return [(cmd+1,_u(1,0)+_u(2,max(0,_EXCHANGE_LIMIT-used))+_u(3,_EXCHANGE_LIMIT)
+                 +_u(4,cost)+_u(5,amount))]
+    if used>=_EXCHANGE_LIMIT:
+        return reply(3)
+    main = state['main']
+    current = main[key]
+    if key=='scoin' and current+amount>business_clock24.SCOIN_LIMIT:
+        return reply(1)
+    if key=='stamina' and current+amount>999:
+        return reply(4)
+    if key=='skill_point' and current>=main['skill_point_limit']:
+        return reply(4)
+    if not _spend_hcoin(main,cost):
+        return reply(2)
+    runtime[key] = used+1
+    state['exchange_runtime'] = runtime
+    main[key] = current+amount
+    fields = {k:main[k] for k in ('hcoin','pay_hcoin','free_hcoin',key)}
+    if key=='skill_point':
+        if main[key]>=main['skill_point_limit']:
+            main['skill_point_recover_left_time'] = 0
+        for field in ('skill_point_limit','skill_point_recover_left_time','skill_point_recover_config_time'):
+            fields[field] = main[field]
+    update = encode('GetMainDataRsp',dict(retcode=0,is_all=False,**fields))
+    result = _u(1,0)+_u(2,cost)+_u(3,amount)
+    packets = [(11,update)]
+    if key=='scoin':
+        result += _u(4,1)
+        if 38060 in ctx.get('mission_rewards',{}):
+            record_growth_event(state,'scoin_exchange',today)
+            packets += mission_data(state,b'',ctx)
+    return packets+[(cmd+1,result)]
+
+
+_LOG_TAGS = {2:2, 3:3, 5:4, 10:8}
+_UP_LIMIT = {3:50, 5:100}
+_TIER_WEIGHTS = ((4,10),(3,35),(2,55))
+
+
+def _draw_pool(ctx, kind, rarity):
+    pool = list(ctx['gacha_pools'][rarity])
+    if kind==2 and rarity==4:
+        pool.extend((identity,1,1) for identity in sorted(ctx.get('gacha_avatar_cards',{})))
+    if kind==2 and rarity==3:
+        pool.extend((identity,0,1) for identity in sorted(ctx.get('gacha_avatar_fragments',{})))
+    return pool
+
+
+def _theme(state, ctx, kind):
+    if kind not in SUPPLY_DEFAULTS:
+        return None
+    info = supply_catalog(state,ctx)
+    key = info['rotation'][str(kind)]
+    if not any(r['key']==key and r['channel']==kind and r['available'] for r in info['themes']):
+        return None
+    return key, SUPPLY_THEMES[key][2]
+
+
+def _draw_weights(kind, pity, up_pity):
+    guaranteed = kind in _UP_LIMIT and up_pity+1>=_UP_LIMIT[kind]
+    tiers = ((4,100),) if pity+1>=10 or guaranteed else _TIER_WEIGHTS
+    return tiers, (100 if guaranteed else 50 if kind in _UP_LIMIT else 0)
+
+
+def _gacha_item(item, rarity, split):
+    return (_u(1,item[0])+_u(2,item[1])+_u(3,item[2])+_u(4,split)+_u(5,int(rarity==4)))
+
+
+def gacha_log(state, raw, ctx):
+    if raw:
+        return [(323,_u(1,1))]
+    counts = {}
+    body = bytearray(_u(1,0))
+    for row in reversed(state.get('gacha_runtime',{}).get('history',[])):
+        tag = _LOG_TAGS.get(row.get('channel'))
+        if not tag or counts.get(tag,0)>=10 or not row.get('item_id'):
+            continue
+        # Older local draws have no wall time. Do not stamp them as new draws.
+        if not row.get('time'):
+            continue
+        stamp = _u(1,row['time'])
+        item = (row['item_id'],row.get('level',1),row.get('num',1))
+        wire = _gacha_item(item,row['rarity'],row.get('split',0))
+        wire += _u(6,0)+_u(7,0)+_u(8,0)
+        body.extend(_bytes(tag,stamp+_bytes(2,wire)))
+        counts[tag] = counts.get(tag,0)+1
+    return [(323,bytes(body))]
+
+
+def _probability_rows(state, ctx, kind, theme):
+    from collections import Counter
+    from fractions import Fraction
+    runtime = state.get('gacha_runtime',{})
+    tiers, up = _draw_weights(kind,runtime.get('pity',{}).get(str(kind),0),
+                               runtime.get('up_pity',{}).get(str(kind),0))
+    cat = ctx['growth_catalog']
+    for rarity, weight in tiers:
+        pool = _draw_pool(ctx,kind,rarity)
+        if not pool:
+            raise ValueError('missing supply pool')
+        chances = Counter()
+        share = up if rarity==4 else 0
+        for identity,_,_ in pool:
+            chances[identity] += Fraction(weight*(100-share),100*len(pool))
+        featured = theme[1] if share else ()
+        for identity in featured:
+            chances[identity] += Fraction(weight*share,100*len(featured))
+        # Combining identical odds keeps the native page small. Featured
+        # equipment also belongs to the ordinary pool, so add both paths first.
+        groups = Counter()
+        for identity,chance in chances.items():
+            if not chance:
+                continue
+            is_up = identity in featured
+            if identity in ctx['gacha_avatar_cards']:
+                label = ctx['gacha_avatar_cards'][identity]['Comment'] if is_up else '角色卡'
+            elif identity in ctx['gacha_avatar_fragments']:
+                label = '角色碎片'
+            elif identity in cat['weapondata']:
+                label = cat['weapondata'][identity]['name'] if is_up else '武器'
+            else:
+                label = cat['stigmatadata'][identity]['name'] if is_up else '圣痕'
+            groups[label,is_up,chance] += 1
+        for (label,is_up,chance),count in groups.items():
+            yield rarity,label,is_up,count,chance
+
+
+def gacha_prob(state, raw, ctx):
+    kind = _all_uints(raw).get(1,0)
+    theme = _theme(state,ctx,kind)
+    if kind not in (1,2,3,5,10) or (kind in SUPPLY_DEFAULTS and not theme):
+        return [(563,_u(1,1)+_u(2,kind))]
+    def text(tag,value):
+        return _bytes(tag,str(value).encode('utf8'))
+    def percent(p):
+        return f'{float(p):.4f}'.rstrip('0').rstrip('.')+'%'
+    body = _u(1,0)+_u(2,kind)
+    totals = {}
+    details = bytearray()
+    for order,(star,label,up,count,each) in enumerate(_probability_rows(state,ctx,kind,theme)):
+        total = each*count
+        totals[star] = totals.get(star,0)+total
+        content = '单项' if count==1 else f'{count}项·各{percent(each)}'
+        details.extend(_bytes(4,text(1,label)+text(2,star)+text(3,content)+text(4,percent(total))
+                              +_u(5,int(up))+_u(6,order)))
+    for order,(star,total) in enumerate(totals.items()):
+        body += _bytes(3,text(1,f'下一抽·{star}星档')+text(2,percent(total))+_u(3,order))
+    return [(563,body+bytes(details))]
+
+
 def gacha(state, req_bytes, ctx):
     from copy import deepcopy
     import secrets
@@ -484,12 +683,9 @@ def gacha(state, req_bytes, ctx):
     if not all(pools.get(rarity) for rarity in (2, 3, 4)): raise ValueError('incomplete native gacha pool')
     work = deepcopy(state); main = work['main']
     ticket_id = {2:1101, 3:1102, 5:1103, 10:1105}.get(kind)
-    theme = None
-    if kind in SUPPLY_DEFAULTS:
-        info = supply_catalog(work, ctx)
-        key = info['rotation'][str(kind)]
-        if not any(r['key']==key and r['available'] for r in info['themes']): return [(59,_u(1,1))]
-        theme = (key, SUPPLY_THEMES[key][2])
+    theme = _theme(work,ctx,kind)
+    if kind in SUPPLY_DEFAULTS and not theme:
+        return [(59,_u(1,1))]
     if kind == 1:
         if main.get('friends_point', 0) < 10 * count: return [(59, _u(1, 2))]
         main['friends_point'] -= 10 * count
@@ -503,18 +699,17 @@ def gacha(state, req_bytes, ctx):
     up_pity = runtime.setdefault('up_pity', {}).get(str(kind), 0)
     pulled = []
     for _ in range(count):
-        pity += 1
+        tiers, up = _draw_weights(kind,pity,up_pity)
         roll = secrets.randbelow(100)
-        rarity = 4 if pity >= 10 or (theme and up_pity + 1 >= (50 if kind == 3 else 100)) or roll < 10 else (3 if roll < 45 else 2)
-        if rarity == 4: pity = 0
-        pool = list(pools[rarity])
-        if kind == 2 and rarity == 4:
-            pool += [(identity, 1, 1) for identity in sorted(ctx.get('gacha_avatar_cards', {}))]
-        if kind == 2 and rarity == 3:
-            pool += [(identity, 0, 1) for identity in sorted(ctx.get('gacha_avatar_fragments', {}))]
+        for rarity,weight in tiers:
+            roll -= weight
+            if roll < 0:
+                break
+        pity = 0 if rarity==4 else pity+1
+        pool = _draw_pool(ctx,kind,rarity)
         if theme:
             up_pity += 1
-            if rarity == 4 and (up_pity >= (50 if kind == 3 else 100) or secrets.randbelow(2) == 0):
+            if rarity == 4 and (up==100 or secrets.randbelow(100)<up):
                 pool = [(identity, 1, 1) for identity in theme[1]]
                 up_pity = 0
         pulled.append((pool[secrets.randbelow(len(pool))], rarity))
@@ -538,9 +733,11 @@ def gacha(state, req_bytes, ctx):
     # Record only a successful transaction, before committing its state.
     if kind == 2:
         runtime['mission_13004_progress'] = runtime.get('mission_13004_progress', 0) + count
+    now = business_clock24.timestamp(ctx)
     runtime.setdefault('history', []).extend({'channel':kind, 'theme':theme[0] if theme else '',
-                                              'item_id':item[0], 'rarity':rarity}
-                                             for item,rarity in pulled)
+                                              'item_id':item[0], 'rarity':rarity, 'time':now,
+                                              'level':item[1], 'num':item[2], 'split':split}
+                                             for (item,rarity),split in zip(pulled,splits))
     mission_sync = ctx.get('mission_synchronize')
     mission_packets = []
     if callable(mission_sync):
@@ -548,8 +745,7 @@ def gacha(state, req_bytes, ctx):
         _synchronize_missions(work, ctx)
         if work.get('mission_list', []) != before:
             mission_packets = mission_data(work, b'', ctx)
-    reply = _u(1, 0) + b''.join(_bytes(2, _u(1,item[0]) + _u(2,item[1]) + _u(3,item[2]) +
-                                       _u(4,split) + _u(5,int(rarity == 4)))
+    reply = _u(1, 0) + b''.join(_bytes(2, _gacha_item(item,rarity,split))
                                   for (item,rarity),split in zip(pulled,splits)) + _u(4,runtime['seed'])
     state.clear(); state.update(work)
     return [(59, reply)] + sync + mission_packets
@@ -562,10 +758,159 @@ def gacha_discounts(state, req_bytes, ctx):
     return [(852, _u(1, 0))]
 
 
-HANDLED_CMDS = (58, 62, 112, 114, 201, 203, 205, 288, 851)
+def _local_drop_items(mid):
+    """SEA type 2 names server drop groups, not RewardData rows.
+
+    Use explicit client descriptions for known boxes. Equal weights and the
+    one-unit fallback for unspecified quantities are offline balancing choices.
+    Unknown groups fail without consuming the box.
+    """
+    import secrets
+    if 7213 <= mid <= 7216:
+        return [(base + mid - 7213, 0, 1) for base in (4001,4005,4009)]
+    if mid == 7071:
+        return [(base + star, 0, count) for base in (4000,4004,4008)
+                for star,count in ((3,5),(4,2))]
+    if mid in (7018,7021,7075,7076,7077):
+        stars = {7018:(3,),7021:(4,),7075:(3,4),7076:(2,3),7077:(3,4)}[mid]
+        drops = [(secrets.choice((4000,4004,4008)) + secrets.choice(stars), 0, 1)]
+        if mid in (7018,7021):
+            drops.append((7026 if mid == 7018 else 7027, 0, 1))
+        return drops
+    if mid in (7242,7243):
+        return [(3108,0,40 if mid == 7242 else 100)]
+    if mid == 3124:
+        return [(3122,0,2 + secrets.randbelow(4))]
+    choices = {
+        3121:tuple(range(3113,3121)), 3123:(3110,), 8401:(8302,8303,8002,8202),
+        8402:(8102,8101,8001), 8403:(10212,10304),
+    }
+    return [(secrets.choice(choices[mid]), 0, 1)]
+
+
+def _gift_reward(mid, spec, option, ctx):
+    import secrets
+    kind = int(spec['useType'])
+    values = spec['paraStr'].split(',')
+    if kind == 2:
+        return _empty_reward(_local_drop_items(mid))
+    if kind in (1,10):
+        rid = int(spec['paraStr'])
+    elif kind == 11:
+        choices = [int(v) for v in values]
+        # The 2.4 selector sends a RewardData ID, including for the first slot.
+        if option not in choices:
+            raise ValueError('invalid gift selection')
+        rid = option
+    elif kind in (3,12):
+        pool = [tuple(map(int, pair.split(':'))) for pair in values]
+        if not pool or any(weight <= 0 for _,weight in pool):
+            raise ValueError('invalid gift weights')
+        draw = secrets.randbelow(sum(weight for _,weight in pool))
+        for rid, weight in pool:
+            draw -= weight
+            if draw < 0:
+                break
+    else:
+        raise ValueError('unsupported material effect')
+    return ctx['resolve_reward'](rid)
+
+
+def use_material(state, raw, ctx):
+    from copy import deepcopy
+    from modules24.battle_stage import _fields, _scalar
+    from modules24.native_metadata import stage_sync
+    fields = _fields(raw)
+    mid = _scalar(fields, 1)
+    count = _scalar(fields, 2, 1)
+    option = _scalar(fields, 3)
+    def reply(code, rewards=b''):
+        return [(252, _u(1,code) + rewards + _u(4,mid) + _u(5,count))]
+    if len(fields) != len({n for n,_,_ in fields}) or any(n not in (1,2,3) for n,_,_ in fields):
+        return reply(1)
+    material = ctx['shop_materials'].get(mid)
+    spec = ctx.get('material_uses', {}).get(int(material['useID'])) if material else None
+    if not spec:
+        return reply(1)
+    if not 1 <= count <= max(1,int(spec['MultiUse'])):
+        return reply(16)
+    kind = int(spec['useType'])
+    if kind != 11 and option:
+        return reply(1)
+    if int(spec.get('useMin') or 0) > state['main']['level']:
+        return reply(7)
+    candidate = deepcopy(state)
+    if kind == 6:
+        from modules24.player_actions import activate
+        if count != 1:
+            return reply(16)
+        sample = int(spec['paraStr'])
+        if int(ctx.get('avatarsampledata',{}).get(sample,{}).get('materialID',0)) != mid:
+            return reply(1)
+        result = activate(candidate,_u(1,sample),ctx)
+        if isinstance(result,int):
+            return reply({2:11,3:2,5:12}.get(result,1))
+        packets,_ = result
+        state.update(candidate)
+        return [*packets,*reply(0)]
+    stacks = [r for r in candidate['material_list'] if r['id'] == mid]
+    if len(stacks) != 1 or stacks[0]['num'] < count:
+        return reply(2)
+    stacks[0]['num'] -= count
+    rewards = bytearray()
+    furniture = set()
+    try:
+        for _ in range(count):
+            reward = _gift_reward(mid, spec, option, ctx)
+            if not any(reward.values()):
+                return reply(1)
+            # The client displays only one scalar reward for a stack.
+            aggregate = kind == 1 and not reward['items'] and count > 1
+            if aggregate:
+                reward = {key: value * count for key, value in reward.items()}
+            if reward['scoin'] and candidate['main']['scoin'] + reward['scoin'] > business_clock24.SCOIN_LIMIT:
+                return reply(4)
+            if reward['stamina']:
+                main = candidate['main']
+                cap = int(ctx['growth_catalog']['playerleveldata'][main['level']]['stamina'])
+                last_cost = reward['stamina'] // count if aggregate else reward['stamina']
+                if (main['stamina'] + reward['stamina'] - last_cost >= cap
+                        or main['stamina'] + reward['stamina'] > 999):
+                    return reply(6)
+            wire, _ = ctx['grant_reward_no_sync'](candidate, reward)
+            if kind == 2:
+                for item, level, num in reward['items']:
+                    meta = ctx['shop_materials'].get(item, {})
+                    rewards.extend(_bytes(3, encode('DropItem', {
+                        'item_id':item,'level':level,'num':num,'rarity':int(meta.get('rarity',4))})))
+            else:
+                rewards.extend(_bytes(2, wire))
+            if kind == 10:
+                furniture.update(item for item,_,_ in reward['items'])
+            if aggregate:
+                break
+        packets = [pair for pair in stage_sync(candidate) if pair[0] in (11,25,27)]
+        if furniture:
+            from modules24.dormitory24 import _sync_furniture
+            packets += _sync_furniture(candidate, furniture)
+    except InventoryFull as exc:
+        return reply(5 if 'fragment' in str(exc) else 3 if 'equipment' in str(exc) else 4)
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return reply(1)
+    state.clear()
+    state.update(candidate)
+    return packets + reply(0, bytes(rewards))
+
+
+HANDLED_CMDS = (12, 14, 16, 18, 52, 54, 58, 62, 112, 114, 201, 203, 205, 251, 288, 322, 562, 851)
 
 
 def register(registry, helpers):
+    for cmd in (12,14,16,18,52,54):
+        registry[cmd] = lambda state,raw,ctx,cmd=cmd: exchange(state,raw,ctx,cmd)
+    registry[322] = gacha_log
+    registry[562] = gacha_prob
+    registry[251] = use_material
     registry[851] = gacha_discounts
     registry[58] = gacha
     registry[62] = gacha_display

@@ -48,47 +48,30 @@ def checkpoint(state,raw,ctx,cmd):
 
 
 def inventory(current,tag,include_zero=False):
-    return b''.join(msg(tag,u(1,int(k))+u(2,v)) for k,v in current.get('items',{}).items()
-                    if v or include_zero)
+    # Native UI removes zero-count slots until the next drop. Keep balances
+    # authoritative in both modes. use() enforces peace before any debit.
+    visible = ((int(k),v) for k,v in current.get('items',{}).items())
+    return b''.join(msg(tag,u(1,k)+u(2,v)) for k,v in visible if v or include_zero)
 
 
 def first_item(current,ctx,floor):
-    # Offline distribution, only on explicit type-1 milestones. No server drop odds.
-    display = ctx.get('abyss_first',{}).get((current['group'],floor),'')
-    choices = [k for k in display.split(',') if k in ('70001','70003','70008') and int(k) in ctx['abyss_items']]
-    if choices:
-        items = current.setdefault('items',{})
-        key = choices[current.get('drops',0)%len(choices)]
-        current['drops'] = current.get('drops',0)+1
-        items[key] = items.get(key,0)+1
+    from modules24.abyss_sim24 import award
+    if award(current,current['group'],floor,ctx):
         return [(152,inventory(current,1,True))]
     return []
 
 
-def apply_target(uid,current,ctx,spec,target):
-    group = ctx['endless_groups'][current['group']]
-    now = modes._endless_period(ctx)[2]
-    bots = list(modes._endless_opponents(uid,current,group,now))
-    floors = {bot:p for bot,_,p,_ in bots}
-    if target not in floors:
-        return 4
-    ranking = sorted([(-p,t,b) for b,_,p,t in bots]+[(-current['progress'],current['progress_time'],uid)])
-    order = [b for _,_,b in ranking]
-    delta = order.index(target)-order.index(uid)
-    if not -int(spec['minUseRange'])<=delta<=int(spec['maxUseRange']):
-        return 13
-    floor = floors[target]
-    if not floor:
-        return 8
-    events = current.setdefault('target_events',[])
-    if any(e['target']==target and e['until']>now and e['floor']==floor for e in events):
-        return 11
-    until = now+int(spec['paramTime'])
-    # Local opponents follow a deterministic schedule. A clear before expiry cancels the loss.
-    due = next(p for b,_,p,_ in modes._endless_opponents(uid,current,group,min(until,current['end'])) if b==target)
-    loss = min(floor,int(spec['paramIntMin'])) if due==floor and until<=current['end'] else 0
-    events.append(dict(target=target,item=int(spec['ID']),floor=floor,until=until,loss=loss))
-    return 0
+def drop_wire(current,ctx,floor):
+    from modules24.abyss_sim24 import award
+    from proto24 import encode
+    if floor in current['claimed_floors']:
+        return b''
+    preview = {k:current.get(k,0) for k in ('drops','ordinary_drops')}
+    if not award(preview,current['group'],floor,ctx):
+        return b''
+    item = preview['item_grants'][0][2]
+    return msg(4,encode('DropItem',dict(item_id=item,num=1,level=1,
+                                       rarity=int(ctx['abyss_items'][item]['rarity']))))
 
 
 def use(state,current,ctx,raw):
@@ -96,29 +79,49 @@ def use(state,current,ctx,raw):
     q = scalars(raw,(1,2))
     item,target = q.get(1),q.get(2,0)
     spec = ctx['abyss_items'].get(item)
-    if not spec:
+    from modules24.abyss_sim24 import OPEN_ITEMS
+    if not spec or item not in OPEN_ITEMS:
         return 1,b'',[]
-    if item not in (70003,70008) and (target not in (0,account_uid(state)) or spec['type']!='1'):
+    from modules24 import abyss_war24 as war
+    uid = account_uid(state)
+    directed = item in (*war.BOMBS,*war.WEAK)
+    if (not directed and target not in (0,uid)) or (current.get('peace') and item in war.HOSTILE):
         return 4,b'',[]
     if current.get('active'):
         return 3,b'',[]
     items = current.get('items',{})
     key = str(item)
-    if not items.get(key,0):
+    if items.get(key,0) <= 0:
         return 2,b'',[]
-    if item in (70003,70008):
-        error = apply_target(account_uid(state),current,ctx,spec,target)
+    now = current['world_time']
+    if directed:
+        error = war.strike(current,uid,uid,target,item,ctx)
         if error:
             return error,b'',[]
     else:
-        target = account_uid(state)
-        effects = current.setdefault('effects',{})
-        if key in effects:
-            return 7,b'',[]
-        effects[key] = int(spec['paramIntMin'])
+        target = uid
+        if item in war.TRAPS:
+            traps = current.setdefault('traps',{})
+            floor = str(max(1,current['progress']))
+            if floor in traps:
+                return 7,b'',[]
+            traps[floor] = dict(src=uid,item=item,at=now)
+        elif item==70015:
+            if war.hidden(current,now):
+                return 7,b'',[]
+            war.protect(current,now,int(spec['paramTime']),item)
+        else:
+            effects = current.setdefault('effects',{})
+            if key in effects:
+                return 7,b'',[]
+            effects[key] = int(spec['paramIntMin'])
+        if item!=70015:
+            war.expose(current)
+    war.report(current,uid,target,item)
     items[key] -= 1
-    body = u(2,target)+u(3,0)+u(4,item)+u(5,current['group'])
-    return 0,body,[(152,inventory(current,1,True))]
+    current.setdefault('uses',[]).append(dict(item=item,target=target,at=current['world_time']))
+    body = u(2,target)+u(3,current.get('cooldowns',{}).get(str(target),0))+u(4,item)+u(5,current['group'])
+    return 0,body,[(152,inventory(current,1,True))]+war.updates(current,uid)
 
 
 def result(state,saved,ctx):
@@ -201,7 +204,7 @@ def dispatch(state,raw,ctx,cmd,automatic=False):
             code,body = 1,b''
         else:
             joined = work.get('endless_runtime')
-            if cmd!=145 and (not joined or joined['begin']!=modes._endless_period(ctx)[0]):
+            if cmd!=145 and (not joined or joined['begin']<modes._endless_period(ctx)[0]):
                 return [(cmd+1,u(1,9 if cmd==147 else 3))]
             current,_,_ = modes._endless_state(work,ctx)
             if cmd==145:

@@ -142,11 +142,12 @@ class Abyss(unittest.TestCase):
         self.assertEqual(self.reload()['avatar_list'][0]['stigmata_unique_id_1'],500)
 
     def test_local_targets(self):
+        from modules24 import modes_social
+        # Select the sample before joining. A live season ignores wall-clock rollback.
+        self.ctx['business_now']=modes_social._endless_period(self.ctx)[0]+86400
         self.send(139)
         current = self.acc.data['endless_runtime']
         current.update(group=33,items={'70003':2,'70008':1},progress=9,max_progress=9)
-        self.ctx['business_now']=current['begin']+86400
-        from modules24 import modes_social
         from server24 import account_uid
         uid=account_uid(self.acc.data)
         group=self.ctx['endless_groups'][33]

@@ -102,7 +102,7 @@ class OpenPackager24Tests(unittest.TestCase):
         )
         after = int(time.time())
         raw_items = rsp["bulletin_list"]
-        self.assertEqual(len(raw_items), 14)
+        self.assertEqual(len(raw_items), 16)
         parsed = []
         for raw in raw_items:
             row = {}
@@ -111,29 +111,47 @@ class OpenPackager24Tests(unittest.TestCase):
                 row[name] = val.decode("utf-8") if wire == 2 else val
             parsed.append(row)
         tab0 = [r for r in parsed if r.get("type") == 0]
-        self.assertEqual(len(tab0), 6)
+        self.assertEqual(len(tab0), 7)
         guide = next(r for r in tab0 if r["title_button"] == "V2.4离线版说明")
-        update = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.3")
+        update = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.5")
+        v023 = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.3")
+        self.assertIn("该公告面向V0.2.3", v023["content"])
+        self.assertIn("模拟舰长互动机制", update["content"])
+        self.assertIn("<color=#00C3FFFF>标准、和平</color>", update["content"])
+        self.assertNotIn("轻度", update["content"])
+        self.assertIn("小心<color=#FF4040FF>炸弹</color>", update["content"])
+        self.assertIn("置换空间可免费刷新", update["content"])
+        import re
+        import xml.etree.ElementTree as ET
+        rich = re.sub(r'<color=(#[0-9A-F]{8})>', r'<color value="\1">', update["content"])
+        tree = ET.fromstring("<body>" + rich + "</body>")
+        self.assertEqual({tag.tag for tag in tree.iter()}, {"body", "color", "b"})
+        self.assertEqual({tag.get("value") for tag in tree.iter("color")}, {"#FF4040FF", "#00C3FFFF"})
+        self.assertEqual(len(tree.findall("b")), 7)
+        self.assertIn("Android版本", update["content"])
+        self.assertNotIn("V0.2.4", str(tab0))
+        heading = r"(?m)^[1-7]\.\u00a0<color=#FF4040FF>[^<]+</color><b>[^<]+</b>，$"
+        self.assertEqual(len(re.findall(heading, update["content"])), 7)
         previous = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.0")
         self.assertIn("该公告面向V0.2.0", previous["content"])
-        self.assertIn("补齐部分材料名称，可使用材料原名或编号搜索。", update["content"])
-        self.assertIn("周评价", update["content"])
+        self.assertIn("补齐部分材料名称，可使用材料原名或编号搜索。", v023["content"])
+        self.assertIn("周评价", v023["content"])
         old = next(r for r in tab0 if r["title_button"] == "更新公告V0.1.2")
         update_v011 = next(r for r in tab0 if r["title_button"] == "更新公告V0.1.1")
         self.assertGreater(guide["weight"], update["weight"])
         self.assertGreater(update["weight"], update_v011["weight"])
         self.assertIn("详见左侧更新公告", guide["content"])
-        self.assertIn("<color=#FF4040FF>当前版本为V0.2.3</color>", update["content"])
+        self.assertIn("<color=#FF4040FF>当前版本为V0.2.5</color>", update["content"])
         self.assertIn("<color=#FF4040FF>该公告面向V0.1.2</color>", old["content"])
         self.assertIn("圣痕词缀洗炼异常", old["content"])
         self.assertEqual(len({r["id"] for r in parsed}), len(parsed))
         for kind in (0, 1):
             rows = [r for r in parsed if r["type"] == kind]
-            self.assertEqual([r["weight"] for r in rows], [1000, 104, 103, 102, 101, 100])
-            self.assertEqual([r["id"] for r in rows], [v + kind for v in (201801, 201851, 201841, 201831, 201821, 201811)])
+            self.assertEqual([r["weight"] for r in rows], [1000, 105, 104, 103, 102, 101, 100])
+            self.assertEqual([r["id"] for r in rows], [v + kind for v in (201801, 201861, 201851, 201841, 201831, 201821, 201811)])
             self.assertEqual(rows[1]["content"], update["content"])
             self.assertEqual(sum("当前版本为" in r["content"] for r in rows), 1)
-            for label in ("本次修复与改进", "更新提示", "问题反馈"):
+            for label in ("本次修复与改进", "温馨提示", "更新提示", "问题反馈"):
                 self.assertIn("<color=#00C3FFFF>" + label + "</color>", rows[1]["content"])
             self.assertEqual(len(bulletin24.response({"type": kind + 2, "bulletin_id_list": [201831 + kind]})["bulletin_list"]), 1)
         self.assertIn("该公告面向V0.1.1", update_v011["content"])
@@ -142,8 +160,8 @@ class OpenPackager24Tests(unittest.TestCase):
         self.assertEqual(previous["content"].count("尝试修复</color><b>"), 3)
         self.assertNotIn("</color> <b>", previous["content"])
         self.assertEqual(previous["content"].count("</b>，\n"), 4)
-        self.assertEqual(update["content"].count("尝试修复</color><b>"), 8)
-        self.assertEqual(update["content"].count("</b>，\n"), 9)
+        self.assertEqual(v023["content"].count("尝试修复</color><b>"), 8)
+        self.assertEqual(v023["content"].count("</b>，\n"), 9)
         self.assertIn("<color=#00C3FFFF>雷电模拟器9.5.39.0（Android9）</color>", update["content"])
         self.assertEqual(guide["banner_path"], "/local/announcement.png")
         self.assertEqual(update["banner_path"], "/local/update.png")

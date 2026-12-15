@@ -92,8 +92,55 @@ UPDATE_CONTENT_V020 = (
     '鸣谢 Hssssssssi，以及各位AI。'
 )
 
+UPDATE_CONTENT_V025 = (
+    '<color=#FF4040FF>当前版本为V0.2.5</color>。\n'
+    '此版本由独立打包器构建，尚未完成整包验收。\n'
+    '如遇BUG，请提交issue反馈。\n'
+    '\n'
+    '<color=#00C3FFFF>本次修复与改进</color>\n'
+    '1.\u00a0<color=#FF4040FF>新增</color><b>模拟舰长互动机制</b>，\n'
+    '其他舰长将会主动爬层、使用道具，甚至对你发起攻击！\n'
+    '2.\u00a0<color=#FF4040FF>新增</color><b>深渊互动模式</b>，\n'
+    '可在GM面板中选择<color=#00C3FFFF>标准、和平</color>两种模式。\n'
+    '3.\u00a0<color=#FF4040FF>尝试修复</color><b>无尽深渊道具掉落及效果异常</b>，\n'
+    '首次通关各层可获得药水、陷阱或炸弹。\n'
+    '4.\u00a0<color=#FF4040FF>优化</color><b>无尽深渊排行榜与战报</b>，\n'
+    '排名随爬层进度变化，匿名道具的战报会隐藏使用者。\n'
+    '5.\u00a0<color=#FF4040FF>优化</color><b>深渊核心温度</b>，\n'
+    '每期按各段位的模拟通关率和耗时调整温度，\n'
+    '也可在GM面板中手动设置固定温度。\n'
+    '6.\u00a0<color=#FF4040FF>优化</color><b>商店分类与商品陈列</b>，\n'
+    '重新整理各类商品，方便舰长查找和购买。\n'
+    '置换空间可免费刷新，GM换货仍沿用原有槽位。\n'
+    '7.\u00a0<color=#FF4040FF>尝试修复</color><b>商店价格与兑换进度异常</b>，\n'
+    '改善连续购买时价格异常、部分兑换未计入任务进度的问题。\n'
+    '\n'
+    '<color=#00C3FFFF>温馨提示</color>\n'
+    '深渊互动为实验性功能，请各位舰长小心<color=#FF4040FF>炸弹</color>！\n'
+    '在倒计时结束前通关一层，即可解除炸弹。\n'
+    '\n'
+    '如不希望受到其他舰长的干扰，可前往\n'
+    '<color=#00C3FFFF>「GM面板→深渊与战场→深渊」</color>切换为和平模式。\n'
+    '干扰道具会保留在背包中，切回标准模式后即可使用。\n'
+    '\n'
+    '<color=#00C3FFFF>更新提示</color>\n'
+    '手机与模拟器同步更新。X86版仍为实验性支持，推荐使用\n'
+    '<color=#00C3FFFF>雷电模拟器9.5.39.0（Android9）</color>。\n'
+    '覆盖安装前，请先在启动页导出当前存档并妥善保管。\n'
+    '\n'
+    '<color=#00C3FFFF>问题反馈</color>\n'
+    '如遇异常，请提交issue，并尽可能提供以下信息：\n'
+    '启动页完整版本号、手机型号或模拟器版本、Android版本，\n'
+    '以及操作步骤、使用角色及报错截图。\n'
+    '如涉及存档，请保留并上传出错时的存档，方便复现与排查。\n'
+    '感谢各位舰长的反馈！\n'
+    '\n'
+    '——来自 <color=#00C3FFFF>GITHUB/ClearwSea</color>\n'
+    '鸣谢 Hssssssssi，以及各位AI。'
+)
+
 UPDATE_CONTENT_V023 = (
-    '<color=#FF4040FF>当前版本为V0.2.3</color>。此版本由独立打包器进行构建，并未同整包进行完善验收，遇见BUG是正常情况，请提交issue反馈\n'
+    '<color=#FF4040FF>该公告面向V0.2.3</color>。此版本由独立打包器进行构建，并未同整包进行完善验收，遇见BUG是正常情况，请提交issue反馈\n'
     '\n'
     '<color=#00C3FFFF>本次修复与改进</color>\n'
     '1.\u00a0<color=#FF4040FF>尝试修复</color><b>圣痕词缀强化卡死</b>，\n'
@@ -159,6 +206,7 @@ def response(values, image_paths=None):
     # Keep V2.4 offline guide (weight=1000) permanently above update notices (weight=100);
     # the native client elevates unread notices above read ones automatically.
     rows = [row(201801 + kind, kind, 1000, 'V2.4离线版说明', CONTENT, 'announcement', now) for kind in (0, 1)]
+    rows += [row(201861 + kind, kind, 105, '更新公告V0.2.5', UPDATE_CONTENT_V025, 'update', now) for kind in (0, 1)]
     rows += [row(201851 + kind, kind, 104, '更新公告V0.2.3', UPDATE_CONTENT_V023, 'update', now) for kind in (0, 1)]
     rows += [row(201841 + kind, kind, 103, '更新公告V0.2.0', UPDATE_CONTENT_V020, 'update', now) for kind in (0, 1)]
     rows += [row(201831 + kind, kind, 102, '更新公告V0.1.2', UPDATE_CONTENT_V012, 'update', now) for kind in (0, 1)]

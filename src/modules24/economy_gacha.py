@@ -4,7 +4,7 @@ The 2.4 serializer evidence is in bridge_schema24.GetMissionDataRsp. Reward
 and progression logic is deliberately not inferred from the 1.9 wire format.
 """
 from proto24 import decode, encode
-from modules24 import business_clock24
+from modules24 import business_clock24, shop24
 
 MODULE_NAME = "economy_gacha"
 
@@ -295,28 +295,12 @@ SHOP_ICONS = {1:'1001', 2:'1002', 3:'9004', 4:'8001', 5:'1003', 6:'8004', 7:'700
 # Distinct client shop-type keys follow the existing offline shop configuration.
 SHOP_TYPES = {1: 1, 2: 5, 3: 4, 4: 8, 5: 11, 6: 7, 7: 3, 8: 9}
 
-def _shelf_candidates(ctx, sid):
-    goods = ctx['shop_goods']
-    if 'shop_materials' not in ctx: return sorted(goods) if sid == 1 else []
-    names = {1:('shop_materials',), 2:('shop_fragments',), 3:('shop_weapons',),
-             4:('shop_stigmata',), 5:('shop_dresses',), 6:('shop_weapons','shop_stigmata'),
-             7:('shop_materials',), 8:('shop_materials',)}
-    return sorted(gid for gid,row in goods.items() if any(int(row['ItemID']) in ctx.get(k,{}) for k in names[sid]) and
-                  (sid != 7 or int(row['ItemID']) >= 7000) and
-                  (sid != 8 or ctx['shop_materials'].get(int(row['ItemID']),{}).get('ItemType') in ('gacha_item','currency_only','speedup')))
-
 def shop_catalog(state, ctx):
-    runtime = state.get('shop_runtime', {})
-    result = []
-    for sid,name in SHOP_NAMES.items():
-        candidates = _shelf_candidates(ctx,sid)
-        offset = runtime.get('exchange_offset',0) % len(candidates) if candidates and sid == 6 else 0
-        slots = (candidates[offset:] + candidates[:offset])[:32]
-        for index,gid in runtime.get('slots',{}).get(str(sid),{}).items():
-            index = int(index)
-            if 0 <= index < len(slots) and gid in candidates: slots[index] = gid
-        result.append({'shop_id':sid,'name':name,'goods_ids':slots,'candidates':candidates})
-    return result
+    runtime = dict(state.get('shop_runtime', {}))
+    shop24.migrate(runtime, ctx)
+    return [dict(shop_id=sid, name=name, goods_ids=shop24.display(sid, runtime),
+                 candidates=list(shop24.CANDIDATES[sid])) for sid, name in SHOP_NAMES.items()]
+
 
 def shop_switch_slot(state, ctx, shop_id, slot, goods_id, expected):
     if type(shop_id) is not int or shop_id not in SHOP_NAMES or type(slot) is not int: raise ValueError('invalid shop slot')
@@ -324,11 +308,22 @@ def shop_switch_slot(state, ctx, shop_id, slot, goods_id, expected):
     if not 0 <= slot < len(row['goods_ids']) or row['goods_ids'][slot] != expected: raise ValueError('shop slot changed')
     if goods_id not in row['candidates']: raise ValueError('goods not valid for shelf')
     if goods_id in row['goods_ids'] and goods_id != expected: raise ValueError('duplicate goods')
-    state.setdefault('shop_runtime',{}).setdefault('slots',{}).setdefault(str(shop_id),{})[str(slot)] = goods_id
+    if shop_id not in (3, 4, 6):
+        raise ValueError('fixed shelf')
+    if shop_id == 3:
+        item = int(ctx['shop_goods'][goods_id]['ItemID'])
+        if int(ctx['shop_weapons'][item]['baseType']) != slot // 5 + 1:
+            raise ValueError('wrong weapon group')
+    runtime = state.setdefault('shop_runtime', {})
+    shop24.migrate(runtime, ctx)
+    slots = row['goods_ids']
+    slots[slot] = goods_id
+    runtime['slots'][str(shop_id)] = {str(i): gid for i, gid in enumerate(slots)}
     return shop_catalog(state,ctx)[shop_id-1]
 
 def _shop_records(state, ctx):
     runtime = state.setdefault('shop_runtime', {})
+    shop24.migrate(runtime, ctx)
     today = business_clock24.today(ctx, 'shop_today')
     day = business_clock24.retained_date(runtime.get('day'), today,
                                        legacy=not runtime.get('business_clock'))
@@ -336,6 +331,9 @@ def _shop_records(state, ctx):
         runtime['business_clock'] = True
     if runtime.get('day') != day.isoformat():
         runtime.update(day=day.isoformat(), daily_records={})
+    week = business_clock24.week_start(day).isoformat()
+    if runtime.get('week') != week:
+        runtime.update(week=week, weekly_records={})
     return runtime
 
 
@@ -348,12 +346,16 @@ def shop_list(state, req_bytes, ctx):
     for shelf in shop_catalog(state,ctx):
         sid, ids = shelf['shop_id'], shelf['goods_ids']
         if not ids: continue
-        records = runtime.get('buy_records' if sid == 5 else 'daily_records', {})
-        goods = b''.join(_bytes(5, _u(1, identity) + _u(2, records.get(f'{sid}:{identity}', 0)) +
-                                _u(3, 0) + _u(4, 1)) for identity in ids)
+        goods = b''
+        for identity in ids:
+            row = catalog[identity]
+            count = shop24.counter(state, runtime, sid, identity, row)
+            period = 3 if identity == 9225 else 2 if identity in (105, 208) else 1
+            goods += _bytes(5, _u(1, identity) + _u(2, count) +
+                            _u(3, int(sid == 6)) + _u(4, period))
         # Shop.is_open is a bool: SEA ProtoReader.ReadBoolean accepts only 0/1.
         shop = (_u(1, sid) + _u(2, 1) + _bytes(3, SHOP_TEXT_KEYS[sid].encode()) + _bytes(4, ('SpriteOutput/MaterialIcons/' + SHOP_ICONS[sid]).encode()) + goods +
-                _u(6, 0) + _u(7, 0) + _u(9, 0) + _u(10, 0) + _u(11, SHOP_TYPES[sid]) +
+                _u(6, 0) + _u(7, 0) + _u(9, 0) + _u(10, 9999 if sid == 6 else 0) + _u(11, SHOP_TYPES[sid]) +
                 _bytes(14, shelf['name'].encode()) + _u(15, 1) +
                 b''.join(_u(16, identity) for identity in ids) + _u(19, 0) + _u(21, 0) + _u(22, 1))
         shops.append(_bytes(2,shop))
@@ -369,9 +371,11 @@ def buy_goods(state, req_bytes, ctx):
         return [(204, _u(1, 1) + _u(2, sid) + _u(3, gid))]
     work = deepcopy(state)
     runtime = _shop_records(work,ctx)
-    records = runtime.setdefault('buy_records' if sid == 5 else 'daily_records', {})
+    period = ('weekly_records' if gid == 9225 else
+              'buy_records' if sid in (5, 7) and int(row['MaxBuyType']) else 'daily_records')
+    records = runtime.setdefault(period, {})
     record_key = f'{sid}:{gid}'
-    count = records.get(record_key, 0)
+    count = shop24.counter(work, runtime, sid, gid, row)
     max_type, max_times = int(row['MaxBuyType']), int(row['MaxBuyTimes'])
     if max_type and max_times and count >= max_times:
         return [(204, _u(1, 3) + _u(2, sid) + _u(3, gid))]
@@ -407,10 +411,10 @@ def buy_goods(state, req_bytes, ctx):
 
 def refresh_shop(state, req_bytes, ctx):
     req = _all_uints(req_bytes)
-    candidates = _shelf_candidates(ctx, 6)
+    candidates = shop24.EXCHANGE
     if req.get(1) != 6 or not candidates: return [(206, _u(1, 1))]
     runtime = _shop_records(state,ctx)
-    runtime['exchange_offset'] = (runtime.get('exchange_offset',0) + 32) % len(candidates)
+    runtime['exchange_offset'] = (runtime.get('exchange_offset',0) + 8) % len(candidates)
     runtime.setdefault('slots',{}).pop('6',None)
     return [(206, _u(1, 0))] + shop_list(state,b'',ctx)
 

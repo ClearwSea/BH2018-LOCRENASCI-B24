@@ -41,9 +41,11 @@ def _bosses(value):
 
 
 def _validate(value):
-    if not isinstance(value, dict) or set(value) not in ({'schema', 'abyss_temperature', 'exboss_overrides'}, {'schema', 'abyss_temperature', 'exboss_overrides', 'gm_nonces'}) or \
+    if not isinstance(value, dict) or set(value)-{'abyss_mode'} not in ({'schema', 'abyss_temperature', 'exboss_overrides'}, {'schema', 'abyss_temperature', 'exboss_overrides', 'gm_nonces'}) or \
             type(value['schema']) is not int or value['schema'] != 1:
         raise ValueError('服务端调整配置格式不正确')
+    if value.get('abyss_mode','standard') not in ('standard','peace'):
+        raise ValueError('invalid abyss mode')
     overrides = value['exboss_overrides']
     if not isinstance(overrides, dict):
         raise ValueError('记忆战场配置格式不正确')
@@ -59,7 +61,7 @@ def _validate(value):
     if not isinstance(nonces, list) or any(not isinstance(n, str) for n in nonces):
         raise ValueError('请求编号格式不正确')
     return {'schema': 1, 'abyss_temperature': _temperature(value['abyss_temperature']),
-            'exboss_overrides': clean, 'gm_nonces': nonces}
+            'abyss_mode': value.get('abyss_mode','standard'), 'exboss_overrides': clean, 'gm_nonces': nonces}
 
 
 def _path(data_directory):
@@ -69,7 +71,7 @@ def _path(data_directory):
 def read(data_directory):
     path = _path(data_directory)
     if not path.exists():
-        return {'schema': 1, 'abyss_temperature': None, 'exboss_overrides': {}, 'gm_nonces': []}
+        return {'schema': 1, 'abyss_temperature': None, 'abyss_mode':'standard', 'exboss_overrides': {}, 'gm_nonces': []}
     return _validate(json.loads(path.read_text(encoding='utf-8')))
 
 
@@ -77,7 +79,7 @@ def describe(data_directory, now=None):
     now = time.time() if now is None else now
     config = read(data_directory)
     _, next_begin = period(now)
-    return {'abyss_temperature': config['abyss_temperature'],
+    return {'abyss_mode':config['abyss_mode'], 'abyss_temperature': config['abyss_temperature'],
             'next_bosses': deepcopy(config['exboss_overrides'].get(str(next_begin))),
             'effective_begin': next_begin,
             'bosses': [{'id': identity, 'name': name} for identity, name in BOSSES],
@@ -87,7 +89,7 @@ def describe(data_directory, now=None):
 def save(data_directory, values, expected_effective_begin, now=None, nonce=None):
     """Write next period only; preserve a previously selected current period."""
     now = time.time() if now is None else now
-    if not isinstance(values, dict) or set(values) != {'abyss_temperature', 'next_bosses'}:
+    if not isinstance(values, dict) or set(values)-{'abyss_mode'} != {'abyss_temperature', 'next_bosses'}:
         raise ValueError('服务端调整参数格式不正确')
     temperature = _temperature(values['abyss_temperature'])
     selected = None if values['next_bosses'] is None else _bosses(values['next_bosses'])
@@ -103,7 +105,7 @@ def save(data_directory, values, expected_effective_begin, now=None, nonce=None)
     else:
         overrides[str(next_begin)] = selected
     nonces = previous['gm_nonces'] + ([nonce] if nonce is not None else [])
-    value = _validate({'schema': 1, 'abyss_temperature': temperature, 'exboss_overrides': overrides, 'gm_nonces': nonces})
+    value = _validate({'schema': 1, 'abyss_temperature': temperature, 'abyss_mode':values.get('abyss_mode',previous['abyss_mode']), 'exboss_overrides': overrides, 'gm_nonces': nonces})
     path = _path(data_directory)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None

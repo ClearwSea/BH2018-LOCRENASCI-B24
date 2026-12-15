@@ -124,6 +124,8 @@ class Handler(socketserver.StreamRequestHandler):
             return body
 
     def handle(self):
+        from uuid import uuid4
+        session_id = uuid4().hex
         accounts = self.server.accounts
         authenticated_uid = 0
         from pathlib import Path
@@ -152,6 +154,15 @@ class Handler(socketserver.StreamRequestHandler):
                              "[auth omitted]" if cmd in (4, 6) else payload.hex())
                 if cmd == 1 and not payload:
                     self.send_packet(1, b"", version, 0)
+                    if self.player_uid and self.player_uid == accounts.uid:
+                        from modules24.abyss_war24 import heartbeat
+                        try:
+                            with accounts.state.lock:
+                                pushes = heartbeat(accounts.state,self.server.module_context,session_id) if self.player_uid==accounts.uid else []
+                            for command, data in pushes:
+                                self.send_packet(command,data,version,self.player_uid)
+                        except Exception:
+                            logging.exception("Endless heartbeat failed")
                     logging.info("TCP rsp cmd_id=1 bytes=0 peer=%s uid=0 version=%d body=",
                                  self.client_address[1], version)
                     continue
@@ -171,7 +182,10 @@ class Handler(socketserver.StreamRequestHandler):
                         with accounts.state.lock:
                             if accounts.uid != self.player_uid:
                                 return
-                            packets = accounts.state.dispatch_module(self.server.router, cmd, payload, self.server.module_context)
+                            context = self.server.module_context
+                            if cmd in (139, 141, 143, 145, 147, 149, 219, 1201):
+                                context = dict(context, abyss_session=session_id)
+                            packets = accounts.state.dispatch_module(self.server.router, cmd, payload, context)
                     except Exception:
                         logging.exception("Module transaction failed cmd_id=%d", cmd)
                         packets = failure_packets(cmd, payload)

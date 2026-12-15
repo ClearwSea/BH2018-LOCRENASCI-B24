@@ -414,9 +414,16 @@ def load(path):
             if card in cards or frag in fragment_avatars: raise ValueError('ambiguous avatar item mapping')
             cards[card] = meta
             fragment_avatars[frag] = meta
+    from modules24 import shop24
+    original_goods = goods
     goods = {identity: row for identity,row in goods.items()
              if sum(int(row['ItemID']) in table for table in (materials, weapons, stigmata, fragment_avatars, cards, dresses)) == 1
              and int(row['ItemNum']) > 0 and single_displayable_price(row)}
+    legacy_shop_ids = {
+        sid: {gid: int(goods[gid]['ItemID']) for gid in sorted(goods)
+              if int(goods[gid]['ItemID']) in table}
+        for sid, table in ((3, weapons), (4, stigmata), (6, {**weapons, **stigmata}))}
+    goods = shop24.prepare(original_goods, materials, weapons, stigmata, fragment_avatars, dresses)
     signin = {}
     for row in raw['signinrewarddata']:
         if _available(row):
@@ -472,6 +479,8 @@ def load(path):
         local.update(abyss_items=index('endlessitem','ID'),
                      abyss_rewards=sorted((int(r['groupLevel']),int(r['minPassLevel']),int(r['RewardID']))
                                           for r in raw['endlessplayerbasereward'] if _available(r)),
+                     abyss_ordinary={(int(r['group']),int(r['level'])):r['dropDisplayList']
+                                     for r in raw['endlessdrop'] if _available(r) and r['endlesstype']=='1'},
                      abyss_first={(int(r['group']),int(r['level'])):r['firstDropDisplayList']
                                   for r in raw['endlessdrop'] if _available(r) and r['endlesstype']=='1'})
     if 'actchallengedata' in raw:
@@ -504,5 +513,5 @@ def load(path):
             'sync_completed_story_missions': sync_story,
             'mission_synchronize':synchronize, 'mission_eligible':eligible, 'grant_reward':grant, 'resolve_reward':reward,
             'grant_reward_no_sync': partial(grant, synchronize=False),
-            'shop_goods':goods, 'shop_materials':materials, 'shop_weapons':weapons, 'shop_stigmata':stigmata,
+            'shop_goods':goods, 'legacy_shop_ids':legacy_shop_ids, 'shop_materials':materials, 'shop_weapons':weapons, 'shop_stigmata':stigmata,
             'shop_fragments':fragment_avatars, 'shop_dresses':dresses, 'gacha_pools':pools}

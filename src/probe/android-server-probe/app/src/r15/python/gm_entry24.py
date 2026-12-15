@@ -114,6 +114,8 @@ def _state(mailbox, shop_rows):
                 options[str(gid)]={'title':meta.get('name') or str(item),'items':[item]}
             choices24[group]=options
             used[group]=[i for i,gid in enumerate(shelf.get('goods_ids',[])) if valid(gid)]
+        # Both stigma groups use single B24 goods. Keep their slot indices disjoint.
+        used['散件圣痕'] = used.get('散件圣痕', [])[6:]
         next_index = {}
         for slot in _PROTOTYPE['shop']['slots']:
             group=slot['group']; offsets=used.get(group,[]); n=next_index.get(group,0);next_index[group]=n+1
@@ -260,11 +262,18 @@ def handle(mailbox, command, original_execute):
                 if active.get('begin') == modes_social._endless_period(mailbox.context)[0] and active.get('active'):
                     raise ValueError('深渊战斗中无法修改温度')
                 settings['abyss_temperature']=command.get('value')
+            elif option == 'abyss_mode':
+                active=account.data.get('endless_runtime',{})
+                if active.get('begin')==modes_social._endless_period(mailbox.context)[0] and active.get('active'):
+                    raise ValueError('请先结束深渊战斗')
+                settings['abyss_mode']=command.get('value')
             elif option == 'bosses': settings['next_bosses']=command.get('value')
             else: raise ValueError('不支持的玩法设置')
-            gm_config24.save(directory, {k:settings[k] for k in ('abyss_temperature','next_bosses')}, command.get('effective_begin'), nonce=nonce)
+            gm_config24.save(directory, {k:settings[k] for k in ('abyss_temperature','next_bosses','abyss_mode')}, command.get('effective_begin'), nonce=nonce)
             from modules24.economy_gacha import shop_catalog
-            return {'nonce':nonce,'ok':True,'message':'已完成', **_state(mailbox,shop_catalog(account.data,mailbox.context))}
+            reply={'nonce':nonce,'ok':True,'message':'已完成', **_state(mailbox,shop_catalog(account.data,mailbox.context))}
+            # Interaction policy changes never change inventory balances.
+            return reply
     if action == 'exboss_current':
         from copy import deepcopy
         import os, tempfile, time, uuid

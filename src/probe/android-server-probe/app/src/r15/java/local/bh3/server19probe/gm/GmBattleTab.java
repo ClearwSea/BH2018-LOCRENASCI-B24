@@ -59,10 +59,15 @@ final class GmBattleTab {
         ui.add(inputRow,input,80,25); ui.gap(inputRow,4);
         ui.add(inputRow,ui.label("℃",12,GmUi.DIM),-2,-1);
         TextView status=ui.title(temperatureLabel(applied)); ui.add(rules,status,-1,20);
-        TextView explanation=ui.label("• 初始 35,000℃。每期按各段位的通关率和耗时，在 0–180,000℃ 内调整。\n"
+        TextView explanation=ui.label("• 自动按段位起温，每期依据模拟通关率和耗时调整。\n"
             +"• 通关率高且耗时短时升温，通关率偏低或耗时偏长时降温。\n"
-            +"• 手动温度固定，切回自动即恢复浮动。深渊战斗中无法修改。",11,GmUi.DIM);
+            +"• 手动按整千度向下取整，自动恢复浮动。战斗中不可改。",11,GmUi.DIM);
         explanation.setLineSpacing(ui.px(2),1); ui.add(rules,explanation,-1,-2); ui.spring(rules);
+        TextView interaction=ui.button("深渊交互",()->{
+            boolean peaceful="peace".equals(data.section("gameplay").optString("abyss_mode"));
+            gameplay("abyss_mode",peaceful?"standard":"peace");
+        });
+        ui.add(rules,interaction,-1,28);
         TextView error=ui.label("",10,GmUi.RED); ui.add(rules,error,-1,17);
         TextView apply=ui.button("应用温度设置",()->{
             long temp=manual[0]?GmUi.integer(input,180000):-1;
@@ -97,6 +102,8 @@ final class GmBattleTab {
             }
         }
         data.observers.add(()->{
+            interaction.setText("peace".equals(data.section("gameplay").optString("abyss_mode"))
+                ?"和平 · 干扰道具禁用 · 切回标准":"标准模式 · 切换和平");
             long temp=data.section("gameplay").optLong("abyss_temperature",-1);
             manual[0]=temp>=0;
             status.setText(temperatureLabel(temp));
@@ -231,7 +238,9 @@ final class GmBattleTab {
         if(!settings.has("effective_begin")) return;
         data.commands.send(GmCommands.command("gameplay","option",option,"value",value,
                 "effective_begin",settings.optLong("effective_begin")),
-            reply->applied(reply,"temperature".equals(option)?"已应用深渊温度设置":"已设置下周记忆战场阵容"));
+            reply->applied(reply,"abyss_mode".equals(option)
+                ?("peace".equals(value)?"和平模式下保留干扰道具，禁止使用，不扣库存":"已切回标准模式，干扰道具恢复使用")
+                :"temperature".equals(option)?"已应用深渊温度设置":"已设置下周记忆战场阵容"));
     }
 
     private void applied(JSONObject reply,String message) {

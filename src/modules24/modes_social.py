@@ -4,9 +4,8 @@ from functools import lru_cache
 from hashlib import sha256
 import json
 from pathlib import Path
-from random import Random
 import re
-from modules24 import business_clock24
+from modules24 import business_clock24, abyss_war24 as war
 from proto24 import encode, iter_fields, varint
 
 MODULE_NAME = "modes_social"
@@ -88,6 +87,8 @@ def _apply_endless_hp_recovery(current, now):
 
 
 def _endless_state(state,ctx):
+    from server24 import account_uid
+    from modules24 import abyss_sim24 as sim
     level=state['main']['level'];begin,end,now=_endless_period(ctx)
     player_groups=ctx.get('endless_player_groups');groups=ctx.get('endless_groups')
     if not isinstance(player_groups,dict) or not isinstance(groups,dict): raise ValueError('missing endless catalog')
@@ -102,13 +103,24 @@ def _endless_state(state,ctx):
         next_id = int(group['groupLevel'])
         if saved:
             from modules24.abyss24 import next_group
+            if saved['group'] in groups:
+                sim.advance(account_uid(state),saved,groups[saved['group']],saved['end'],ctx)
             next_id = next_group(state,saved,ctx,group)
+            saved.pop('bots',None)
+            saved.pop('roster_key',None)
             saved['active'] = None
             state.setdefault('endless_history',[]).append(saved)
         saved={'begin':begin,'end':end,'group':next_id,'progress':0,'max_progress':0,
-               'progress_time':begin,'active':None,'hp':[],'claimed_floors':[]}
+               'progress_time':begin,'active':None,'hp':[],'claimed_floors':[], 'simulation':1}
         state['endless_runtime']=saved
     if saved['group'] not in groups: saved['group'] = int(group['groupLevel'])
+    from modules24.abyss_climate24 import advance
+    advance(state, saved, groups)
+    now = sim.tick(saved,now,ctx.get('abyss_session'))
+    previous = {b['uid']:b['progress'] for b in saved.get('bots',[])}
+    sim.advance(account_uid(state),saved,groups[saved['group']],now,ctx,defer_grants=True)
+    war.refresh(saved,account_uid(state),ctx,previous)
+    sim.grant_bots(saved,ctx)
     _apply_endless_hp_recovery(saved, now)
     return saved,groups[saved['group']],now
 
@@ -130,34 +142,14 @@ def _endless_seed(*parts):
     return int(sha256(':'.join(map(str, parts)).encode()).hexdigest()[:12], 16)
 
 
-def _base_opponents(uid, current, group, now):
-    begin, end = current['begin'], current['end']
-    group_id = current['group']
-    floors = int(group['maxLevel'])
-    # SEA keeps bracket id and difficulty separate (35 = upper-tier infinite).
-    infinite = int(group.get('groupHardLevel', 0)) == 7
-    legacy_group = 7 if infinite else group_id
-    names = Random(_endless_seed(uid, begin, legacy_group, 'names')).sample(_endless_bot_names(), 19)
-    if infinite:
-        names[:3] = _INFINITE_LEADERS
-    fraction = min(1, max(0, (now - begin) / (end - begin)))
-    for index, name in enumerate(names):
-        if infinite and index < 3:
-            progress, progress_time = floors, begin - 3 + index
-        else:
-            rng = Random(_endless_seed(begin, legacy_group, uid, index))
-            goal = rng.randint(4, floors)
-            pace = min(1, fraction / rng.uniform(.35, .95))
-            progress = int(goal * pace)
-            progress_time = begin + int((end - begin) * min(fraction, .9))
-        yield 900000000 + index, name, progress, progress_time
+def _base_opponents(uid,current,group,now):
+    return _endless_opponents(uid,dict(current,target_events=[]),group,now)
 
 
 def _endless_opponents(uid,current,group,now):
-    for bot,name,progress,when in _base_opponents(uid,current,group,now):
-        penalty = sum(e['loss'] for e in current.get('target_events',[])
-                      if e['target']==bot and e['until']<=now)
-        yield bot,name,max(0,progress-penalty),when
+    from modules24.abyss_sim24 import standings
+    for bot,name,progress,when,_ in standings(uid,current,group,now):
+        yield bot,name,progress,when
 
 
 def _global_endless_group(group, ctx):
@@ -168,12 +160,10 @@ def _global_endless_group(group, ctx):
 def _endless_bot_packets(uid, current, group, now, level, player_tag, brief_tag):
     from modules24.economy_gacha import _u, _bytes
     result = bytearray()
-    for bot_uid, name, progress, progress_time in _endless_opponents(uid, current, group, now):
-        bot = _u(1, bot_uid) + _u(2, progress) + _u(3, progress_time)
-        bot += _u(5, 0) + _u(6, progress) + _u(9, 0) + _u(10, 0)
-        for event in current.get('target_events',[]):
-            if event['target']==bot_uid and now<event['until'] and event['floor']==progress:
-                bot += _bytes(7,_u(1,event['item'])+_u(2,event['until']))
+    from modules24.abyss_sim24 import roster, project
+    for row in roster(uid,current,group):
+        bot_uid,name = row['uid'],row['name']
+        bot = war.player_data(current,bot_uid,dict(row,**project(row,current,now)))
         brief = _u(1, bot_uid) + _bytes(2, name.encode('utf-8')) + _u(3, level)
         brief += _u(4, 101) + _u(5, 1) + _u(7, level)
         result.extend(_bytes(player_tag, bot) + _bytes(brief_tag, brief))
@@ -190,12 +180,9 @@ def endless_data(state,req_bytes,ctx):
         if str(error)=='endless level outside native groups':return [(140,_u(1,1))]
         raise
     uid=account_uid(state)
-    player=_u(1,uid)+_u(2,current['progress'])+_u(3,current['progress_time'])
-    # SEA checks presence (not value) before the self entry is inserted.
     from modules24 import abyss24
-    player+=_u(5,0)+_u(6,current['max_progress'])+_u(9,0)+_u(10,current.get('reward_progress',0))
-    for key,count in current.get('effects',{}).items():
-        player+=_bytes(4,_u(1,int(key))+_u(2,count))
+    player = war.player_data(current,uid,current)
+    current.pop('updates',None)
     result=_u(1,0)+_u(2,int(group['playerGroup']))+_u(3,current['group'])+_u(4,current['begin'])+_u(5,current['end'])+_u(6,current['end'])
     result+=_bytes(7,player)
     main=state['main']; aid=main.get('assistant_avatar_id',0)
@@ -209,9 +196,15 @@ def endless_data(state,req_bytes,ctx):
     top_id = int(top_group['groupLevel']) if top_group else current['group']
     top_count = 20 if top_id == current['group'] else 19
     result+=_u(12,uid)+_u(13,0)+_u(14,0)+_u(17,1)+_u(18,top_id)
-    result+=_u(19,top_count)+_u(20,0)+_u(21,1)+_u(22,0)+_u(23,0)+_u(25,main['level'])+_u(26,_temperature(group,ctx))
+    result+=_u(19,top_count)+_u(20,0)+_u(21,1)+_u(22,current.get('burst_bomb_num',0))+_u(23,current.get('bombed_num',0))+_u(25,main['level'])+_u(26,_temperature(group,ctx,current))
     result+=abyss24.inventory(current,9)
+    for key,until in current.get('cooldowns',{}).items():
+        if until>now:
+            result+=_bytes(10,_u(1,int(key))+_u(2,until))
+    result+=b''.join(_bytes(11,war.wire(row)) for row in current.get('wars',[]))
     packets = [(140,result)]
+    if current.get('items'):
+        packets.append((152,abyss24.inventory(current,1,True)))
     if any(s.get('placement') and not s.get('paid') for s in state.get('endless_history',[])):
         packets += abyss24.dispatch(state,b'',ctx,145,automatic=True)
     return packets
@@ -237,7 +230,7 @@ def endless_top_group(state, req_bytes, ctx):
         snapshot.pop('target_events',None)
     payload = _u(1, 0) + _endless_bot_packets(
         account_uid(state), snapshot, top, now, state['main']['level'], 2, 3)
-    return [(220, payload + _u(5, _temperature(top, ctx)))]
+    return [(220, payload + _u(5, _temperature(top, ctx, current)))]
 
 
 def endless_begin(state,req_bytes,ctx):
@@ -260,12 +253,17 @@ def endless_begin(state,req_bytes,ctx):
     retry = current.get('active') is not None
     # A restarted client can select another team for the same unpaid floor.
     # The floor and queued effects remain unchanged until settlement.
-    current['active']={'team':team,'floor':current['progress']+1}
+    from server24 import account_uid
+    from modules24.abyss24 import drop_wire
+    uid = account_uid(work)
+    buffs = current['active'].get('buffs',[int(k) for k in current.get('effects',{})]) if retry else war.begin(current,uid)
+    current['active']={'team':team,'floor':current['progress']+1,'buffs':buffs}
     payload=_u(1,0)+_u(2,current['progress'])+_u(3,current['group'])+_u(6,int(retry))+_u(7,current['max_progress'])
-    payload+=b''.join(_u(5,int(k)) for k in current.get('effects',{}))
-    payload+=_u(8,0)+_u(9,0)+_u(10,0)+_u(11,1)+_u(13,_temperature(group,ctx)//1000)
+    payload+=drop_wire(current,ctx,current['active']['floor'])
+    payload+=b''.join(_u(5,k) for k in buffs)
+    payload+=_u(8,0)+_u(9,0)+_u(10,0)+_u(11,1)+_u(13,_temperature(group,ctx,current))
     state.clear();state.update(work)
-    return [(142,payload)]
+    return [(142,payload)]+war.updates(current,uid)
 
 
 def endless_end(state,req_bytes,ctx):
@@ -305,7 +303,13 @@ def endless_end(state,req_bytes,ctx):
                     'is_die':is_die,'next_recover_time':next_recover}
     current['hp']=list(saved.values())
     reward_changed=False
-    current['effects'] = {k:v-1 for k,v in current.get('effects',{}).items() if v>1}
+    if any(k in war.WEAK for k in active.get('buffs',())):
+        current.pop('weak_until',None)
+    # Resist lasts three cleared floors. Leaving or losing doesn't clear one.
+    effects = current.get('effects',{})
+    current['effects'] = {k:v-1 for k,v in effects.items() if v>1}
+    if status!=1 and effects.get('70016',0)>0:
+        current['effects']['70016'] = effects['70016']
     if status==1:
         floor=active['floor'];current['progress']=floor;current['max_progress']=max(current['max_progress'],floor);current['progress_time']=now
         if floor not in current['claimed_floors']:
@@ -314,10 +318,22 @@ def endless_end(state,req_bytes,ctx):
             business_clock24.credit_scoin(work['main'], coin)
             work['main']['hcoin']=work['main'].get('hcoin',0)+crystal
             work['main']['free_hcoin']=work['main'].get('free_hcoin',0)+crystal
-            current['claimed_floors'].append(floor);reward_changed=True
+            reward_changed=True
+    from modules24.abyss24 import drop_wire
+    from server24 import account_uid
+    uid = account_uid(work)
+    current['active']=None
+    if status==1:
+        war.summit(current,int(group['maxLevel']),now)
+    war.settle(current,uid,status==1)
     response=_u(1,0)+_u(2,current['progress'])+_u(3,status)+_u(5,current['group'])+_u(6,fields.get(6,0))+_u(7,0)+_u(8,0)+_u(10,1)
-    current['active']=None;current['last_end']={'request':req_bytes.hex(),'response':response.hex()}
-    packets=[(144,response)]
+    if reward_changed:
+        response+=drop_wire(current,ctx,floor)
+        current['claimed_floors'].append(floor)
+    current['last_end']={'request':req_bytes.hex(),'response':response.hex()}
+    # A failed floor doesn't grant a drop or reload the board. Refresh
+    # protection and remaining effects even when no war report was emitted.
+    packets=[(144,response)]+war.updates(current,uid,refresh_self=True)
     if reward_changed:
         from modules24.abyss24 import first_item
         packets += first_item(current,ctx,floor)
@@ -637,11 +653,12 @@ def newbie_level_claim(state, req_bytes, ctx): return _newbie_claim(state,req_by
 _EXBOSS_ROTATION = ((1001, 201, 3001), (4001, 501, 601), (701, 8001, 9001))
 
 
-def _temperature(group, ctx):
+def _temperature(group, ctx, current):
     from modules24 import gm_config24
     directory = ctx.get('gm_config_dir')
     fixed = gm_config24.read(directory)['abyss_temperature'] if directory else None
-    return fixed if fixed is not None else int(float(group['baseHardLevel']) * 1000)
+    # All three native messages share a single integer cache in thousands.
+    return fixed // 1000 if fixed is not None else current['climate'][str(group['groupLevel'])]
 
 
 def _exboss_period(ctx):

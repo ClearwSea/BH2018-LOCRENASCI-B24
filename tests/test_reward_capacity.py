@@ -43,16 +43,17 @@ class RewardCapacity(unittest.TestCase):
         rows[:] = [row for row in rows if row['id'] != identity] + [{'id': identity, 'num': amount}]
 
     def test_shop_capacity_and_payment(self):
-        req = wire((1, 1), (2, 5))
+        gid = economy.shop24.identity(1, 3001)
+        req = wire((1, 1), (2, gid))
         self.material(3001, int(self.ctx['shop_materials'][3001]['quantityLimit']))
         before = deepcopy(self.account.data)
         self.call(203, req, 1)
         self.assertEqual(self.account.data, before)
-        self.material(3001, 9998)
+        self.material(3001, 9899)
         self.call(203, req, 0)
         self.assertEqual(self.account.data['main']['scoin'], 99995000)
         self.assertEqual(next(x['num'] for x in self.account.data['material_list'] if x['id'] == 3001), 9999)
-        self.assertEqual(self.account.data['shop_runtime']['daily_records']['1:5'], 1)
+        self.assertEqual(self.account.data['shop_runtime']['daily_records'][f'1:{gid}'], 1)
         before = deepcopy(self.account.data)
         self.call(203, req, 1)
         self.assertEqual(self.account.data, before)
@@ -89,7 +90,8 @@ class RewardCapacity(unittest.TestCase):
         self.assertEqual(self.account.data, before)
 
     def test_other_errors_propagate_and_malformed_reply(self):
-        req = wire((1, 1), (2, 5))
+        gid = economy.shop24.identity(1, 3001)
+        req = wire((1, 1), (2, gid))
         before = deepcopy(self.account.data)
         with patch.dict(self.ctx, {'grant_reward': lambda *_: (_ for _ in ()).throw(ValueError('bad provider'))}):
             with self.assertRaisesRegex(ValueError, 'bad provider'):

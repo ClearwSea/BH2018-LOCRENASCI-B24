@@ -134,7 +134,7 @@ final class ServerSettingsScreen {
         add(body, label("深渊", 18, 0xffe9edf0, true), 24);
         String temp = value.isNull("abyss_temperature") ? "自动" : Integer.toString(value.optInt("abyss_temperature"));
         add(body, button("温度：" + temp + "  ›", this::temperatureDialog), 10);
-        add(body, label("固定温度影响玩家界面和战斗难度；本期模拟对手仍沿用原模型。", 13, 0xff9ba4af, false), 8);
+        add(body, label("固定温度向下取整到千度，影响界面和战斗难度。本期对手不变。", 13, 0xff9ba4af, false), 8);
         add(body, label("设置在下次启动游戏时生效。", 13, 0xff9ba4af, false), 20);
         if (dirty()) add(root, button("保存设置", this::save), 12);
     }

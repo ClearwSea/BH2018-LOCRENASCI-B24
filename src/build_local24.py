@@ -14,6 +14,7 @@ from build_sea24 import LIB, is_signature, sha, sign_apk, signing_inputs
 from metadata import Elf
 from donor import DonorDecoder, resources
 from modules24.economy_gacha import SHOP_NAMES, SHOP_TEXT_KEYS
+from modules24 import shop24
 from pack24 import encode_string, digest
 from packager24 import battle_lab_resources
 
@@ -25,6 +26,99 @@ ENDLESS_TEXT = {
     'Menu_Desc_EndlessDynamicHardLevelIncrease': '深渊核心的温度上升到#1,000℃，敌人更加狂躁了！',
     'Menu_Desc_EndlessDynamicHardLevelDecrease': '深渊核心的温度下降到#1,000℃，敌人似乎冷静下来了。',
 }
+SHOP_DESCRIPTIONS = {
+    '27211': '玩法道具兑换3枚灵魂需供奉灯笼×1、绯红勾玉×1、银辉矿×8。\n',
+}
+
+
+SHOP_TABLE = 'data/_exceloutput/shopgoodsdata'
+SHOP_TYPED = '_exceloutputasset/shopgoodsdata'
+ENDLESS_ITEM_TABLE = 'data/_exceloutput/endlessitem'
+ENDLESS_ITEM_TYPED = '_exceloutputasset/endlessitem'
+
+
+def anonymous_targets(payload, record, decoder):
+    """Native bomb selector treats 0/0 as no opponents. Mirror the 20-seat roster."""
+    from packager24.battle_lab_resources import _text_asset
+    file = serialized(bytes(payload))
+    obj = file.objects[record['path_id']]
+    raw = obj.get_raw_data()
+    wanted = {71003,71008}
+    if record['path'] == ENDLESS_ITEM_TABLE:
+        name, content = resources.text_asset(raw)
+        lines = content.splitlines(keepends=True)
+        if lines[0].split(b'\t')[4:7] != [b'type', b'maxUseRange', b'minUseRange']:
+            raise ValueError('unexpected EndlessItem columns')
+        for i in range(1,len(lines)):
+            fields = lines[i].split(b'\t')
+            item = int(fields[0])
+            if item in wanted:
+                if fields[4:7] != [b'4',b'0',b'0']:
+                    raise ValueError('unexpected anonymous bomb range')
+                fields[5:7] = [b'19',b'19']
+                lines[i] = b'\t'.join(fields)
+                wanted.remove(item)
+        if wanted or len(lines)!=18:
+            raise ValueError('missing EndlessItem rows')
+        return _text_asset(bytes(payload), obj.path_id, name, b''.join(lines))
+
+    kind = 'MoleMole.EndlessToolMetaData'
+    spans = []
+    rows = decoder.rows(raw,kind,spans)
+    data = bytearray(raw)
+    for row,(start,end) in zip(rows,spans):
+        if row['ID'] in wanted:
+            prefix = struct.pack('<i',row['ID']) + encode_string(row['name'])
+            prefix += struct.pack('<ii',row['rarity'],4)
+            if not raw[start:end].startswith(prefix + bytes(8)):
+                raise ValueError('unexpected typed bomb range')
+            struct.pack_into('<ii',data,start+len(prefix),19,19)
+            row.update(maxUseRange=19,minUseRange=19)
+            wanted.remove(row['ID'])
+    obj.set_raw_data(bytes(data))
+    result = file.save()
+    if wanted or len(rows)!=17 or decoder.rows(serialized(result).objects[obj.path_id].get_raw_data(),kind)!=rows:
+        raise ValueError('EndlessItem readback mismatch')
+    return result
+
+
+def curated_shop_asset(payload, record, decoder):
+    """Emit the same offers in both Unity loaders, retaining donor rows for old IDs."""
+    from packager24.battle_lab_resources import _text_asset
+    file = serialized(bytes(payload))
+    obj = file.objects[record['path_id']]
+    raw = obj.get_raw_data()
+    offers = shop24.definitions()
+    if record['path'] == SHOP_TABLE:
+        name, content = resources.text_asset(raw)
+        fields = content.splitlines()[0].decode('utf-8').split('\t')
+        if not content.endswith(b'\n') or set(fields) != set(next(iter(offers.values()))) | {
+                'GameVersionBegin', 'GameVersionEnd', 'EffectRegionList', 'Comment'}:
+            raise ValueError('unexpected ShopGoodsData TSV')
+        lines = []
+        for row in offers.values():
+            values = dict(row, GameVersionBegin='2.4', GameVersionEnd='', EffectRegionList='all', Comment='')
+            lines.append('\t'.join(str(values[k]) for k in fields))
+        return _text_asset(bytes(payload), obj.path_id, name, content + ('\n'.join(lines) + '\n').encode())
+
+    row_type = 'MoleMole.ShopGoodsMetaData'
+    spans = []
+    rows = decoder.rows(raw, row_type, spans)
+    fields = tuple(rows[0])
+    fmt = struct.Struct('<20i')
+    if (set(offers).intersection(row['ID'] for row in rows) or
+            struct.unpack_from('<i', raw, spans[0][0]-4)[0] != len(rows) or
+            any(fmt.pack(*row.values()) != raw[start:end] for row, (start, end) in zip(rows, spans))):
+        raise ValueError('unexpected ShopGoodsData layout or ID collision')
+    extra = [{key: row[key] for key in fields} for row in offers.values()]
+    start, end = spans[0][0], spans[-1][1]
+    data = (raw[:start-4] + struct.pack('<i', len(rows)+len(extra)) + raw[start:end] +
+            b''.join(fmt.pack(*row.values()) for row in extra) + raw[end:])
+    obj.set_raw_data(data)
+    result = file.save()
+    if decoder.rows(serialized(result).objects[obj.path_id].get_raw_data(), row_type) != rows + extra:
+        raise ValueError('ShopGoodsData readback mismatch')
+    return result
 
 
 def rewrite_endless_text(raw, start, count):
@@ -34,7 +128,10 @@ def rewrite_endless_text(raw, start, count):
         entry = reader.pos
         key = reader.string()
         value_start = reader.pos
-        reader.string()
+        value = reader.string()
+        if key in SHOP_DESCRIPTIONS:
+            pieces.append(raw[entry:value_start] + encode_string(SHOP_DESCRIPTIONS[key] + value))
+            continue
         if key not in ENDLESS_TEXT:
             pieces.append(raw[entry:reader.pos])
             continue
@@ -44,7 +141,7 @@ def rewrite_endless_text(raw, start, count):
         original = raw[value_start+4:value_start+4+length]
         if original != ENDLESS_TEXT[key].encode('utf-8'):
             raise ValueError('unexpected endless temperature text preimage')
-        pieces.append(raw[entry:value_start] + encode_string(ENDLESS_TEXT[key].replace('#1,000', '#1')))
+        pieces.append(raw[entry:reader.pos])
         found.add(key)
     if found != set(ENDLESS_TEXT):
         raise ValueError('missing endless temperature text')
@@ -113,6 +210,7 @@ def localized_textmap(src, sea, record, old, new, language, *, practice=False):
     struct.pack_into("<q", header, 20, target_pid)
     labels = {key: SHOP_NAMES[identity] for identity, key in SHOP_TEXT_KEYS.items()}
     labels.update({
+        "Err_UseEndlessItemRsp_TARGET_ERROR": "当前目标不可用。和平模式下不能使用干扰道具。",
         "Menu_MihoyoFBLoginBtn": "一键离线登录",
         "Menu_GoogleAccountLogin": "一键离线登录",
         "Menu_GameCenterAccountLogin": "一键离线登录",
@@ -195,6 +293,10 @@ def build(base, donor, output, *, practice=False):
         by_path = {r["path"]: r for r in candidates}
         if practice:
             practice_decoder = DonorDecoder(src)
+            if not {ENDLESS_ITEM_TABLE, ENDLESS_ITEM_TYPED} <= {r['path'] for r in selected}:
+                raise ValueError('missing or shadowed EndlessItem')
+            if not {SHOP_TABLE, SHOP_TYPED} <= {r['path'] for r in selected}:
+                raise ValueError('missing or shadowed shop data')
             battle_lab_resources.verify_catalog(src, by_path, practice_decoder, patched=False)
             if existing.keys() & {battle_lab_resources.STAGE_PATH, battle_lab_resources.TYPED_STAGE_PATH,
                                   battle_lab_resources.LUA_PATH}:
@@ -226,6 +328,10 @@ def build(base, donor, output, *, practice=False):
             elif (obj["class"] != 49 or list(layout["objects"]) != [record["path_id"]]
                   or layout["externals"] or layout["scripts"]):
                 raise ValueError(f"Unsupported asset layout: {member}")
+            if practice and record['path'] in (SHOP_TYPED, SHOP_TABLE):
+                payload = curated_shop_asset(payload, record, practice_decoder)
+            if practice and record['path'] in (ENDLESS_ITEM_TYPED, ENDLESS_ITEM_TABLE):
+                payload = anonymous_targets(payload,record,practice_decoder)
             if practice and record['path'] == battle_lab_resources.STAGE_PATH:
                 payload = battle_lab_resources.modified_stage(payload, record['path_id'])
             if practice and record['path'] == battle_lab_resources.TYPED_STAGE_PATH:

@@ -211,6 +211,9 @@ def mission_reward(state, req_bytes, ctx):
             if duty[key] >= 2**32:
                 raise ValueError("duty points overflow")
     snapshot = mission_data(work, b"", ctx)
+    if ctx.get('minute'):
+        from modules24 import minute_training
+        snapshot += minute_training.changes(state, work, ctx)
     reply = _u(1, 0) + _bytes(2, encoded) + _u(3, mission_id)
     if ctx.get('growth_catalog') and ctx.get('roll_tasks'):
         from modules24 import dormitory24 as dorm
@@ -349,7 +352,10 @@ def shop_list(state, req_bytes, ctx):
         goods = b''
         for identity in ids:
             row = catalog[identity]
-            count = shop24.counter(state, runtime, sid, identity, row)
+            # Old unrestricted counters can exceed the client price table.
+            # Project the sold-out value only. Keep the saved ledger intact.
+            count = min(shop24.counter(state, runtime, sid, identity, row),
+                        int(row['MaxBuyTimes']))
             period = 3 if identity == 9225 else 2 if identity in (105, 208) else 1
             goods += _bytes(5, _u(1, identity) + _u(2, count) +
                             _u(3, int(sid == 6)) + _u(4, period))
@@ -376,8 +382,8 @@ def buy_goods(state, req_bytes, ctx):
     records = runtime.setdefault(period, {})
     record_key = f'{sid}:{gid}'
     count = shop24.counter(work, runtime, sid, gid, row)
-    max_type, max_times = int(row['MaxBuyType']), int(row['MaxBuyTimes'])
-    if max_type and max_times and count >= max_times:
+    max_times = int(row['MaxBuyTimes'])
+    if max_times and count >= max_times:
         return [(204, _u(1, 3) + _u(2, sid) + _u(3, gid))]
     main = work['main']
     cost = {key:int(row[column]) for key,column in (('scoin','SCoinCost'),('hcoin','HCoinCost'),('mcoin','MCoinCost'))}
@@ -591,7 +597,10 @@ def _draw_weights(kind, pity, up_pity):
 
 
 def _gacha_item(item, rarity, split):
-    return (_u(1,item[0])+_u(2,item[1])+_u(3,item[2])+_u(4,split)+_u(5,int(rarity==4)))
+    # SEA checks split_fragment_numSpecified, even when the value is zero.
+    # New cards and ordinary items must omit tag 4 in results and history.
+    return (_u(1,item[0])+_u(2,item[1])+_u(3,item[2])+
+            (_u(4,split) if split else b'')+_u(5,int(rarity==4)))
 
 
 def gacha_log(state, raw, ctx):

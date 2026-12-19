@@ -33,6 +33,8 @@ SHOP_DESCRIPTIONS = {
 
 SHOP_TABLE = 'data/_exceloutput/shopgoodsdata'
 SHOP_TYPED = '_exceloutputasset/shopgoodsdata'
+RATE_TABLE = 'data/_exceloutput/shopgoodspricerate'
+RATE_TYPED = '_exceloutputasset/shopgoodspricerate'
 ENDLESS_ITEM_TABLE = 'data/_exceloutput/endlessitem'
 ENDLESS_ITEM_TYPED = '_exceloutputasset/endlessitem'
 
@@ -121,14 +123,160 @@ def curated_shop_asset(payload, record, decoder):
     return result
 
 
+def stigmata_asset(payload, record, decoder):
+    from packager24.stigmata_art import remap
+    from packager24.battle_lab_resources import _text_asset
+    file = serialized(bytes(payload))
+    obj = file.objects[record['path_id']]
+    raw = obj.get_raw_data()
+    if record['path'].startswith('data/'):
+        name, content = resources.text_asset(raw)
+        lines = content.decode('utf-8').splitlines(keepends=True)
+        keys = lines[0].strip().split('\t')
+        rows = [dict(zip(keys, line.rstrip('\r\n').split('\t'))) for line in lines[1:] if line.strip()]
+        remap(rows)
+        by_id = {r['ID']:r for r in rows}
+        for n, line in enumerate(lines[1:], 1):
+            fields = line.split('\t')
+            if not line.strip():
+                continue
+            row = by_id[fields[keys.index('ID')]]
+            for key in ('iconPath','imagePath','smallIcon','tattooPath'):
+                fields[keys.index(key)] = row[key]
+            lines[n] = '\t'.join(fields)
+        return _text_asset(bytes(payload), obj.path_id, name, ''.join(lines).encode('utf-8'))
+    kind = 'MoleMole.StigmataMetaData'
+    spans = []
+    rows = decoder.rows(raw, kind, spans)
+    updated = copy.deepcopy(rows)
+    remap(updated)
+    for row, new, (start, end) in zip(rows, updated, spans):
+        if row == new:
+            continue
+        data = raw[start:end]
+        for key in ('iconPath','imagePath','smallIcon','tattooPath'):
+            old = encode_string(row[key])
+            if data.count(old) != 1:
+                raise ValueError('Unexpected stigmata field ' + key)
+            data = data.replace(old, encode_string(new[key]))
+        if len(data) != end-start:
+            raise ValueError('Stigmata row length changed')
+        raw = raw[:start] + data + raw[end:]
+    obj.set_raw_data(raw)
+    result = file.save()
+    if decoder.rows(serialized(result).objects[obj.path_id].get_raw_data(), kind) != updated:
+        raise ValueError('StigmataData readback mismatch')
+    return result
+
+
+def weapon_icons_asset(payload, record, decoder):
+    """Use shipping SEA sprites for the five weapons mapped to TestIcon."""
+    from packager24.battle_lab_resources import _text_asset
+    placeholder = 'SpriteOutput/MaterialIcons/TestIcon'
+    def icon(model):
+        key = model.rsplit('/', 1)[-1]
+        # SEA 2.4 has only a tiny dummy for T15 and no M30 sprite.
+        if key.startswith('Weapon_Cross_T15_195_'):
+            return 'SpriteOutput/WeaponTypeIcons/CrossType'
+        if key.startswith('Weapon_Katana_M30_107_'):
+            return 'SpriteOutput/WeaponTypeIcons/SwordType'
+        if key.startswith(('Weapon_Cannon_B28_194_', 'Weapon_Pistol_K27_199_', 'Weapon_Katana_M25_200_')):
+            return 'SpriteOutput/WeaponIcons/' + key
+        raise ValueError('unexpected placeholder weapon ' + key)
+
+    file = serialized(bytes(payload))
+    obj = file.objects[record['path_id']]
+    raw = obj.get_raw_data()
+    if record['path'].startswith('data/'):
+        name, content = resources.text_asset(raw)
+        lines = content.decode('utf-8').splitlines(keepends=True)
+        keys = lines[0].split('\t')
+        path, model = keys.index('iconPath'), keys.index('bodyMod')
+        for i, line in enumerate(lines):
+            if placeholder in line:
+                fields = line.split('\t')
+                if fields[path] == placeholder:
+                    fields[path] = icon(fields[model])
+                    lines[i] = '\t'.join(fields)
+        return _text_asset(bytes(payload), obj.path_id, name, ''.join(lines).encode('utf-8'))
+    kind = 'MoleMole.WeaponMetaData'
+    spans = []
+    rows = decoder.rows(raw, kind, spans)
+    old = encode_string(placeholder)
+    for row, (start, end) in reversed(list(zip(rows, spans))):
+        if row['iconPath'] == placeholder:
+            if raw.count(old, start, end) != 1:
+                raise ValueError('unexpected WeaponData icon field')
+            row['iconPath'] = icon(row['bodyMod'])
+            raw = raw[:start] + raw[start:end].replace(old, encode_string(row['iconPath'])) + raw[end:]
+    obj.set_raw_data(raw)
+    result = file.save()
+    if decoder.rows(serialized(result).objects[obj.path_id].get_raw_data(), kind) != rows:
+        raise ValueError('WeaponData icon readback mismatch')
+    return result
+
+
+def shop_price_asset(payload, record, decoder):
+    """Keep the original tiers and extend the fixed-price shelf through sold-out."""
+    from packager24.battle_lab_resources import _text_asset
+    file = serialized(bytes(payload))
+    obj = file.objects[record['path_id']]
+    raw = obj.get_raw_data()
+    fields = ['BuyTimes'] + [f'PriceType{i}' for i in range(1, 11)]
+    kind = 'MoleMole.ShopGoodsPriceRateMetaData'
+    spans = []
+    text = record['path'] == RATE_TABLE
+    if text:
+        name, content = resources.text_asset(raw)
+        header, *lines = content.decode('utf-8').splitlines()
+        if header.split('\t')[:11] != fields or not content.endswith(b'\n'):
+            raise ValueError('unexpected ShopGoodsPriceRate columns')
+        rows = [dict(zip(fields, map(int, line.split('\t')[:11]))) for line in lines]
+    else:
+        rows = decoder.rows(raw, kind, spans)
+    if (len(rows) != 100 or any(row['BuyTimes'] != i or row['PriceType10'] != 100
+                                for i, row in enumerate(rows, 1))):
+        raise ValueError('unexpected fixed-price shop tiers')
+    # Only rate 10 is used by the new long shelves. Preserve the other
+    # columns at the last donor tier without altering any existing rate.
+    extra = range(len(rows) + 1, shop24.PRICE_ROWS + 1)
+    if text:
+        tail = lines[-1].split('\t', 1)[1]
+        suffix = ''.join(f'{i}\t{tail}\n' for i in extra).encode('utf-8')
+        return _text_asset(bytes(payload), obj.path_id, name, content + suffix)
+    first, end = spans[0][0], spans[-1][1]
+    fmt = struct.Struct('<11i')
+    if (list(rows[0]) != fields or struct.unpack_from('<i', raw, first-4)[0] != len(rows)
+            or any(fmt.pack(*row.values()) != raw[a:b] for row, (a, b) in zip(rows, spans))):
+        raise ValueError('unexpected ShopGoodsPriceRate layout')
+    tail = raw[spans[-1][0]+4:end]
+    data = (raw[:first-4] + struct.pack('<i', shop24.PRICE_ROWS) + raw[first:end]
+            + b''.join(struct.pack('<i', i) + tail for i in extra) + raw[end:])
+    obj.set_raw_data(data)
+    result = file.save()
+    check = decoder.rows(serialized(result).objects[obj.path_id].get_raw_data(), kind)
+    if check != rows + [dict(rows[-1], BuyTimes=i) for i in extra]:
+        raise ValueError('ShopGoodsPriceRate readback mismatch')
+    return result
+
+
 def rewrite_endless_text(raw, start, count):
     reader = resources.Reader(raw, start)
     pieces, found = [], set()
+    labels = {
+        # SEA passes only the amount to this shared confirmation.
+        'Menu_Desc_GachaUseHcoinConfirm': '是否消耗 <color=#FFD700FF>#1</color> 水晶进行补给？',
+        'Menu_NewPlayerTraining_Info1': '挑战次数每隔8小时恢复1次，最多保留3次。',
+        'Tutorial_10201': '点击「出击」，选择「主线」，前往 1-2 体验圣痕的力量吧！',
+    }
     for _ in range(count):
         entry = reader.pos
         key = reader.string()
         value_start = reader.pos
         value = reader.string()
+        if key in labels:
+            pieces.append(raw[entry:value_start] + encode_string(labels.pop(key)))
+            continue
         if key in SHOP_DESCRIPTIONS:
             pieces.append(raw[entry:value_start] + encode_string(SHOP_DESCRIPTIONS[key] + value))
             continue
@@ -143,8 +291,8 @@ def rewrite_endless_text(raw, start, count):
             raise ValueError('unexpected endless temperature text preimage')
         pieces.append(raw[entry:reader.pos])
         found.add(key)
-    if found != set(ENDLESS_TEXT):
-        raise ValueError('missing endless temperature text')
+    if found != set(ENDLESS_TEXT) or labels:
+        raise ValueError('missing endless temperature, supply or training text')
     return b''.join(pieces), reader.pos
 
 
@@ -224,6 +372,15 @@ def localized_textmap(src, sea, record, old, new, language, *, practice=False):
         "LoginOrRegister_RegisterBtnText": "离线登录",
     })
     if practice:
+        for ordinal, stage in enumerate((2, 4, 6), 1):
+            for kind in ('Name', 'Display'):
+                labels[f'TrainingMission{kind}_Mei_C3_{ordinal:02}'] = f'完成影舞冲击训练关卡{stage}'
+        for ordinal in range(1, 35):
+            graduation = ordinal == 34
+            labels[f'MinuteChallengeMissionName_{ordinal:02}'] = (
+                '萌新集训毕业' if graduation else f'萌新集训第{ordinal}关')
+            labels[f'MinuteChallengeMissionDisplay_{ordinal:02}'] = (
+                '完成全部萌新集训关卡，领取毕业奖励' if graduation else f'完成萌新集训第{ordinal}关')
         native_labels = battle_lab_resources.localized_labels(language)
         if labels.keys() & native_labels.keys():
             raise ValueError('duplicate local TextMap key')
@@ -264,7 +421,7 @@ def apply_dispatch_flag(raw):
     return native
 
 
-def build(base, donor, output, *, practice=False):
+def build(base, donor, output, *, practice=False, stigmata_art=False):
     # Whole-APK hash is reference-only; ELF & ResourceManager preimages are verified
     original = resources.resource_map(base)
     existing = {r["path"]: r for r in original}
@@ -295,7 +452,7 @@ def build(base, donor, output, *, practice=False):
             practice_decoder = DonorDecoder(src)
             if not {ENDLESS_ITEM_TABLE, ENDLESS_ITEM_TYPED} <= {r['path'] for r in selected}:
                 raise ValueError('missing or shadowed EndlessItem')
-            if not {SHOP_TABLE, SHOP_TYPED} <= {r['path'] for r in selected}:
+            if not {SHOP_TABLE, SHOP_TYPED, RATE_TABLE, RATE_TYPED} <= {r['path'] for r in selected}:
                 raise ValueError('missing or shadowed shop data')
             battle_lab_resources.verify_catalog(src, by_path, practice_decoder, patched=False)
             if existing.keys() & {battle_lab_resources.STAGE_PATH, battle_lab_resources.TYPED_STAGE_PATH,
@@ -330,6 +487,12 @@ def build(base, donor, output, *, practice=False):
                 raise ValueError(f"Unsupported asset layout: {member}")
             if practice and record['path'] in (SHOP_TYPED, SHOP_TABLE):
                 payload = curated_shop_asset(payload, record, practice_decoder)
+            if practice and record['path'] in (RATE_TABLE, RATE_TYPED):
+                payload = shop_price_asset(payload, record, practice_decoder)
+            if practice and record['path'] in ('_exceloutputasset/weapondata', 'data/_exceloutput/weapondata'):
+                payload = weapon_icons_asset(payload, record, practice_decoder)
+            if stigmata_art and record['path'] in ('_exceloutputasset/stigmatadata', 'data/_exceloutput/stigmatadata'):
+                payload = stigmata_asset(payload, record, practice_decoder)
             if practice and record['path'] in (ENDLESS_ITEM_TYPED, ENDLESS_ITEM_TABLE):
                 payload = anonymous_targets(payload,record,practice_decoder)
             if practice and record['path'] == battle_lab_resources.STAGE_PATH:

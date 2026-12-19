@@ -28,7 +28,7 @@ public class ServerService extends Service {
                 if (!Python.isStarted()) Python.start(PythonPlatform.create(this));
                 if (!running) {
                     Python.getInstance().getModule("process_guard").callAttr("acquire", this);
-                    try { Python.getInstance().getModule("r15_entry").callAttr("start", this); }
+                    try { Python.getInstance().getModule("r15_entry").callAttr("start", this, op == 1); }
                     catch (Throwable error) { Python.getInstance().getModule("process_guard").callAttr("release"); throw error; }
                     running = true;
                 }
@@ -40,6 +40,7 @@ public class ServerService extends Service {
                         else if (op == 5) entry.callAttr("import_save");
                         else if (op == 6) entry.callAttr("export_save");
                         else entry.callAttr("edit_save");
+                        if (op <= 5) entry.callAttr("prepare_switched_save", this);
                     } finally { Python.getInstance().getModule("process_guard").callAttr("release"); running = false; }
                 }
                 respond(reply, op == 1 ? 1 : op == 6 ? 6 : 3, null);

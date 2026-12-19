@@ -145,6 +145,44 @@ final class EmbeddedResources {
         if (!remaining.isEmpty()) throw new IOException("资源包缺少文件");
         bytes.finish();
     }
+    // Unity reads these sprites from the mounted OBB before StreamingAsb.
+    // Rebuild beside the verified source, then publish only after a full readback.
+    private static void installArt(Context context, File file, JSONObject meta, Progress progress) throws Exception {
+        if (file.length() == meta.getLong("size") && verified(file, meta)) return;
+        progress.update("正在更新圣痕图标与立绘，请稍候……");
+        File part = new File(file.getPath() + ".art.part");
+        JSONArray changes = meta.getJSONArray("changes");
+        try {
+            try (RandomAccessFile in = new RandomAccessFile(file, "r");
+                 FileOutputStream out = new FileOutputStream(part)) {
+                byte[] buf = new byte[256 * 1024];
+                for (int i = 0; i < changes.length(); i++) {
+                    JSONObject change = changes.getJSONObject(i);
+                    long start = change.getLong("offset"), end = start + change.getLong("remove");
+                    long left = start - in.getFilePointer();
+                    if (left < 0 || end < start || end > in.length()) throw new IOException("Invalid art offset");
+                    while (left > 0) {
+                        int n = (int)Math.min(buf.length, left);
+                        in.readFully(buf, 0, n);
+                        out.write(buf, 0, n);
+                        left -= n;
+                    }
+                    in.seek(end);
+                    try (InputStream patch = context.getAssets().open("stigmata-" + i + ".bin")) {
+                        int count;
+                        while ((count = patch.read(buf)) != -1) out.write(buf, 0, count);
+                    }
+                }
+                if (in.getFilePointer() != in.length()) throw new IOException("Incomplete art update");
+                out.getFD().sync();
+            }
+            if (!verified(part, meta)) throw new IOException("圣痕资源校验失败，保留原始数据包");
+            Os.rename(part.getPath(), file.getPath());
+        } finally {
+            if (part.exists()) part.delete();
+        }
+    }
+
     static synchronized void prepare(Context context, android.net.Uri videoSource, Progress progress) throws Exception {
         byte[] raw = read(context.getAssets().open("client-resources.json"));
         String version = hash(raw);
@@ -155,12 +193,14 @@ final class EmbeddedResources {
         for (int i = 0; i < entries.length(); i++) {
             JSONObject item = entries.getJSONObject(i);
             File file = target(context, item.getString("path"));
-            if (!file.isFile() || file.length() != item.getLong("size")) complete = false;
+            JSONObject installed = item.optJSONObject("installed");
+            if (!file.isFile() || file.length() != (installed == null ? item : installed).getLong("size")) complete = false;
             (item.optString("pack", "main").equals("video") ? videos : expected).put(item.getString("path"), item);
         }
         long extractBytes = (videoSource != null ? totalBytes(videos) : 0) + (!complete ? totalBytes(expected) : 0);
         BytesProgress extractProgress = null;
         if (videoSource != null) {
+            complete = false;
             progress.update("正在校验所选资源包，请稍候……");
             verifyPack(context.getContentResolver().openInputStream(videoSource), videos, progress);
             extractProgress = new BytesProgress(progress, "extract", extractBytes);
@@ -173,11 +213,18 @@ final class EmbeddedResources {
                 BytesProgress verifyProgress = new BytesProgress(progress, "verify", totalBytes(videos));
                 videosReady = true;
                 for (Map.Entry<String, JSONObject> item : videos.entrySet()) {
-                    if (!verified(target(context, item.getKey()), item.getValue(), verifyProgress)) { videosReady = false; break; }
+                    File file = target(context, item.getKey());
+                    JSONObject installed = item.getValue().optJSONObject("installed");
+                    if (installed != null && verified(file, installed, verifyProgress)) continue;
+                    if (!verified(file, item.getValue(), verifyProgress)) { videosReady = false; break; }
                 }
                 if (videosReady) verifyProgress.finish();
             }
             if (!videosReady) throw new VideoRequired();
+            for (Map.Entry<String, JSONObject> item : videos.entrySet()) {
+                JSONObject installed = item.getValue().optJSONObject("installed");
+                if (installed != null) installArt(context, target(context, item.getKey()), installed, progress);
+            }
             if (!expected.isEmpty()) {
                 if (extractProgress == null) extractProgress = new BytesProgress(progress, "extract", extractBytes);
                 extract(context, context.getAssets().open("client-resources.zip"), expected, progress, extractProgress);

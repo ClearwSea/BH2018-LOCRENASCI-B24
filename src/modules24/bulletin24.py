@@ -92,8 +92,58 @@ UPDATE_CONTENT_V020 = (
     '鸣谢 Hssssssssi，以及各位AI。'
 )
 
+UPDATE_CONTENT_V026 = (
+    '<color=#FF4040FF>当前版本为V0.2.6</color>。\n'
+    '此版本由独立打包器构建，尚未完成整包验收。\n'
+    '如遇BUG，请提交issue反馈。\n'
+    '\n'
+    '<color=#00C3FFFF>本次修复与改进</color>\n'
+    '1.\xa0<color=#FF4040FF>优化</color><b>存档加载速度</b>，\n'
+    '缩短点击登录后进入游戏的等待时间。\n'
+    '2.\xa0<color=#FF4040FF>尝试修复</color><b>主线章节解锁异常</b>，\n'
+    '改善达到等级要求并通关前一章普通主线后，\n'
+    '第二章、第三章仍无法开启的问题。\n'
+    '3.\xa0<color=#FF4040FF>尝试修复</color><b>开场动画与新手引导异常</b>，\n'
+    '改善开荒存档重复播放开场动画、爱酱反复提示补给和宿舍，\n'
+    '以及中途退出后圣痕引导指向错误的问题。\n'
+    '4.\xa0<color=#FF4040FF>尝试修复</color><b>女武神集训与挑战任务异常</b>，\n'
+    '补全女武神集训33个关卡及奖励，改善「萌新集训毕业」\n'
+    '奖励无法领取、后续挑战任务无法继续的问题。\n'
+    '5.\xa0<color=#FF4040FF>尝试修复</color><b>玩法商店与宿舍装修报错</b>，\n'
+    '改善连续购买金币、吼美宝箱等商品时，\n'
+    '以及宿舍装修完成时弹出错误窗口的问题。\n'
+    '6.\xa0<color=#FF4040FF>尝试修复</color><b>十连补给结果显示异常</b>，\n'
+    '改善首次获得角色时误显示「×0」及已转化成碎片的问题。\n'
+    '7.\xa0<color=#FF4040FF>尝试修复</color><b>部分装备图标与圣痕立绘异常</b>，\n'
+    '修正「八重樱·旗袍（上）」与「德丽莎·温泉（下）」\n'
+    '各进化阶段的图标及立绘。\n'
+    '\n'
+    '<color=#00C3FFFF>温馨提示</color>\n'
+    '新建、导入存档或恢复历史备份后，主线默认切换为\n'
+    '<color=#00C3FFFF>普通难度</color>。继续当前存档时，保留上次选择的难度。\n'
+    '\n'
+    '更新后可继续使用原有存档及资源包。\n'
+    '首次启动时将自动更新圣痕资源，请预留<color=#FF4040FF>至少2GB</color>可用空间，\n'
+    '耐心等待更新完成。如需退回旧版，请重新选择原始资源包。\n'
+    '\n'
+    '<color=#00C3FFFF>更新提示</color>\n'
+    '手机与模拟器同步更新。X86版仍为实验性支持，推荐使用\n'
+    '<color=#00C3FFFF>雷电模拟器9.5.39.0（Android9）</color>。\n'
+    '覆盖安装前，请先在启动页导出当前存档并妥善保管。\n'
+    '\n'
+    '<color=#00C3FFFF>问题反馈</color>\n'
+    '如遇异常，请提交issue，并尽可能提供以下信息：\n'
+    '启动页完整版本号、手机型号或模拟器版本、Android版本，\n'
+    '以及操作步骤、使用角色及报错截图。\n'
+    '如涉及存档，请保留并上传出错时的存档，方便复现与排查。\n'
+    '感谢各位舰长的反馈！\n'
+    '\n'
+    '——来自 <color=#00C3FFFF>GITHUB/ClearwSea</color>\n'
+    '鸣谢 Hssssssssi，以及各位AI。'
+)
+
 UPDATE_CONTENT_V025 = (
-    '<color=#FF4040FF>当前版本为V0.2.5</color>。\n'
+    '<color=#FF4040FF>该公告面向V0.2.5</color>。\n'
     '此版本由独立打包器构建，尚未完成整包验收。\n'
     '如遇BUG，请提交issue反馈。\n'
     '\n'
@@ -206,6 +256,7 @@ def response(values, image_paths=None):
     # Keep V2.4 offline guide (weight=1000) permanently above update notices (weight=100);
     # the native client elevates unread notices above read ones automatically.
     rows = [row(201801 + kind, kind, 1000, 'V2.4离线版说明', CONTENT, 'announcement', now) for kind in (0, 1)]
+    rows += [row(201871 + kind, kind, 106, '更新公告V0.2.6', UPDATE_CONTENT_V026, 'update', now) for kind in (0, 1)]
     rows += [row(201861 + kind, kind, 105, '更新公告V0.2.5', UPDATE_CONTENT_V025, 'update', now) for kind in (0, 1)]
     rows += [row(201851 + kind, kind, 104, '更新公告V0.2.3', UPDATE_CONTENT_V023, 'update', now) for kind in (0, 1)]
     rows += [row(201841 + kind, kind, 103, '更新公告V0.2.0', UPDATE_CONTENT_V020, 'update', now) for kind in (0, 1)]

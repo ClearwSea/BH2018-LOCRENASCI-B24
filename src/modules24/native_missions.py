@@ -114,6 +114,7 @@ def load(path):
              'affixtitle','wishingwellset','medaldata','framedata','randomhappeningdata','randomplotdata',
              'actchallengedata','activitychallengedata','challengemissionstepdata',
              'extrastoryachieve','extrastoryachievegroup','weekdayactivity',
+             'minutechallengedata','constvaluesclient',
              'endlessitem','endlessplayerbasereward','endlessdrop',
              'openworldquestdata','openworldquestslot','openworldquestlevel','openworldarea',
              'openworldeventdata','openworldbossdata','openworldbossleveldata','openworldcookdata',
@@ -180,6 +181,10 @@ def load(path):
                   mid in standalone) and int(row['rewardId']) in rewards and
                  row.get('IsDelete', '0') == '0'}
     mission_rewards = {mid: reward(int(row['rewardId'])) for mid,row in supported.items()}
+    from modules24 import minute_training
+    minute = minute_training.load(raw, missions, rewards)
+    for mid in minute['tasks']:
+        mission_rewards[mid] = reward(int(missions[mid]['rewardId']))
     duty_rewards = {}
     for kind, name in ((1, 'dutydailydata'), (2, 'dutyweeklydata')):
         for identity, row in index(name, 'dutyId').items():
@@ -188,6 +193,8 @@ def load(path):
                 duty_rewards[kind, identity] = {'need_duty':int(row['needDuty']), 'reward':reward(rid)}
 
     def eligible(state, identity):
+        if identity in minute['tasks']:
+            return minute_training.eligible(state, minute, identity)
         row = supported.get(identity)
         if row is None: return False
         if identity == 13004:
@@ -247,6 +254,7 @@ def load(path):
             row = existing[identity]
             if row.get('status') != 5 and eligible(state, identity):
                 row.update(status=3, progress=max(1, int(config['totalProgress'])))
+        minute_training.synchronize(state, minute, existing)
 
     def sync_story(state):
         existing = {row['mission_id']: row for row in state['mission_list']}
@@ -300,6 +308,7 @@ def load(path):
         wire = b''.join(_u(i, delivered[key]) for i,key in enumerate(scalar[:6], 1))
         avatar_changed = False
         new_medals = []
+        new_furniture = set()
         for identity, item_level, count in configured['items']:
             split = 0
             matches = [name for name, table in (('material_list',materials), ('weapon_list',weapons), ('stigmata_list',stigmata)) if identity in table]
@@ -364,6 +373,7 @@ def load(path):
                 if limit and current + count > limit:
                     raise InventoryFull('furniture limit exceeded')
                 depot[key] = current + count
+                new_furniture.add(identity)
                 dorm = state['dormitory']
                 for field in ('furniture_id_list', 'has_unlock_furniture_id_list'):
                     ids = dorm.setdefault(field, [])
@@ -391,6 +401,9 @@ def load(path):
             return wire, []
         from modules24.native_metadata import stage_sync
         sync = [pair for pair in stage_sync(state) if pair[0] in (11,27)]
+        if new_furniture:
+            from modules24.dormitory24 import _sync_furniture
+            sync.extend(_sync_furniture(state, new_furniture))
         if new_medals:
             sync.append((550,encode('GetMedalDataRsp',dict(retcode=0,medal_list=new_medals,is_all=False))))
         if avatar_changed:
@@ -502,7 +515,7 @@ def load(path):
             'dorm_events': index('dormitoryinteractevent', 'EventID') if 'dormitoryinteractevent' in raw else {},
             'dorm_talks': index('dormitorytalkevent', 'plotId') if 'dormitorytalkevent' in raw else {},
             'dorm_weights': [r for r in raw.get('dormitoryeventweight', ()) if _available(r)],
-            'mission_rewards':mission_rewards, 'duty_rewards':duty_rewards,
+            'mission_rewards':mission_rewards, 'duty_rewards':duty_rewards, 'minute':minute,
             'material_uses': index('materialusedata', 'useID') if 'materialusedata' in raw else {},
             'revive_prices': index('stagerevivecostdata', 'reviveTimes') if 'stagerevivecostdata' in raw else {},
             'reset_prices': index('stageresetcostdata','times') if 'stageresetcostdata' in raw else {},

@@ -305,6 +305,9 @@ class Adventure:
             task.update(status=2,time=args.get(2,0))
             completed = q.setdefault('counts',{})
             completed[key] = completed.get(key,0)+1
+            if task is not q.get('key'):
+                from modules24.progress24 import record_adventure_team
+                record_adventure_team(self.state, self.ctx, q, active['avatar_ids'])
             self.push(2)
             return b''
         if not q['opened'] or index not in self.slots:
@@ -721,6 +724,8 @@ def dispatch(state,raw,ctx,cmd):
         result = 1
     if isinstance(result,int):
         return [(cmd+1,u(1,result))]
+    if cmd in (539,533,614) and ctx.get('steps'):
+        game.packets += eco.mission_data(work,b'',ctx)
     state.update(work)
     # 501 and the unsolicited 502 share an already encoded snapshot.
     return game.packets+[(cmd+1,result if cmd==501 else u(1,0)+result)]

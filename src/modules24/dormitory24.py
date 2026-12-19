@@ -101,11 +101,9 @@ def _ids(value):
     return [int(item) for item in value.split(',') if item]
 
 
-def _room_comfort(state, catalog, identity, house):
+def _room_limits(catalog, identity, house):
     rooms = catalog['dormitoryroomdata']
     effects = catalog['decorationeffect']
-    furniture = catalog['dormitoryfurnituredata']
-    layouts = state.get('dormitory', {}).get('room_furniture', {})
     decorations = catalog['dormitorydecoration']
     room_effects = {room: _ids(rooms[room]['InitialLimitList']) for room in house['rooms']}
     for level in range(2, house['level'] + 1):
@@ -113,18 +111,34 @@ def _room_comfort(state, catalog, identity, house):
         room = int(decoration['TargetRoom'])
         if room in room_effects:
             room_effects[room].extend(_ids(decoration['DecorationEffectList']))
-    total = 0
-    for room, effect_ids in room_effects.items():
-        limits = Counter()
+    limits = Counter()
+    for effect_ids in room_effects.values():
         for effect in (effects[item] for item in effect_ids):
             if int(effect['EffectType']) == 1:
                 limits[int(effect['EffectPara'])] += int(effect['EffectSubPara'])
-        comfort_by_type = {}
-        for item, *_ in layouts.get(str(room), INITIAL_LAYOUT.get(room, ())):
-            row = furniture[item]
-            comfort_by_type.setdefault(int(row['EditType']), []).append(int(row['ComfortValue']))
-        total += sum(sum(sorted(values, reverse=True)[:limits[kind]])
-                     for kind, values in comfort_by_type.items())
+    return limits
+
+
+def collection_comfort(state, catalog):
+    """SEA GetComfort uses owned items (placed + stored) and shared slot limits."""
+    dorm = state.get('dormitory', {})
+    layouts = dorm.get('room_furniture', {})
+    owned = Counter({int(key): count for key, count in dorm.get('depot', {}).items()})
+    limits = Counter()
+    for identity, house in _houses(state).items():
+        limits.update(_room_limits(catalog, int(identity), house))
+        for room in house['rooms']:
+            owned.update(item[0] for item in layouts.get(str(room), INITIAL_LAYOUT.get(room, ())))
+    # Do not expand stack counts into lists, or count unlock/history IDs as items.
+    values = []
+    for item, count in owned.items():
+        row = catalog['dormitoryfurnituredata'][item]
+        values.append((int(row['ComfortValue']), int(row['EditType']), count))
+    total = 0
+    for value, kind, count in sorted(values, reverse=True):
+        used = min(count, limits[kind])
+        total += used * value
+        limits[kind] -= used
     return total
 
 
@@ -508,12 +522,23 @@ def register(registry, helpers):
 
     def layout_query(state, request, ctx):
         query = decode('GetDormDataReq', request)
-        if query.get('data_type', 0) in (0, 1):
+        selector = query.get('data_type', 0)
+        if selector in (0, 1):
             _finish_house_upgrade(state, ctx)
         if query.get('data_type', 0) in (0, 1, 2):
             _finish_facility_upgrade(state, ctx)
         data = dorm_data(state, query, ctx.get('growth_catalog'), ctx)
-        return [(702, encode('GetDormDataRsp', data))]
+        packets = []
+        if selector in (0, 1):
+            # The client applies house_list only for type 0. Type 1 fires
+            # the completion dialog immediately against its cached house.
+            # Refresh that cache before announcing the new level.
+            finished = state['dormitory'].pop('finished_upgrade_house', None)
+            data.pop('level_up_end_house_id', None)
+            if selector == 1 and finished and str(finished) in _houses(state):
+                packets.append((702, encode('GetDormDataRsp', dict(data, data_type=0))))
+                data['level_up_end_house_id'] = finished
+        return packets + [(702, encode('GetDormDataRsp', data))]
 
     def house_query(state, request, ctx):
         # GetDormHouseReq (0xb065b0) has repeated house IDs at tag 1.
@@ -554,6 +579,17 @@ def register(registry, helpers):
             dorm = state.get('dormitory', {})
             layouts = dict(dorm.get('room_furniture', {}))
             old = layouts.get(str(room_id), INITIAL_LAYOUT.get(room_id, ()))
+            # A hall's edit screen never serializes its non-editable wallpaper,
+            # window and floor. Keep the existing slots when the client omits
+            # them. An already empty hall in an older save stays empty.
+            catalog = ctx.get('growth_catalog', {})
+            room = catalog.get('dormitoryroomdata', {}).get(room_id)
+            if room and int(room['RoomType']) == 1:
+                furniture = catalog['dormitoryfurnituredata']
+                def kind(item):
+                    return int(furniture[item[0]]['EditType'])
+                present = {kind(item) for item in rows}
+                rows.extend(item for item in old if kind(item) in (1,6,7) and kind(item) not in present)
             old_counts = Counter(row[0] for row in old)
             new_counts = Counter(row[0] for row in rows)
             depot = dict(dorm.get('depot', {}))
@@ -655,8 +691,7 @@ def register(registry, helpers):
             return [(714, _uint(1, 2))]
         required_comfort = int(row['NeedComfort'])
         if required_comfort:
-            comfort = sum(_room_comfort(candidate, catalog, int(house_id), owned_house)
-                          for house_id, owned_house in _houses(candidate).items())
+            comfort = collection_comfort(candidate, catalog)
             if comfort < required_comfort:
                 return [(714, _uint(1, 5))]
         material_cost = Counter()

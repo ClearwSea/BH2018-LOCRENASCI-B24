@@ -15,6 +15,7 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 from .media import build_media
 from .signing import ensure_local_keystore, zipalign_and_sign
 from .supplements import SupplementsBundle
+from .stigmata_art import ART, BUNDLES
 from .validation import APK, OBB, UI_ASSETS, hash_file, identify_donor, identify_sea, ui_hashes, verify_ui, verify_video
 
 SRC_ROOT = Path(__file__).resolve().parents[1]
@@ -135,6 +136,37 @@ def protect_card_messages(raw: bytes) -> bytes:
     if raw[offset : offset + len(before)] != before:
         raise ValueError("player card delete callback preimage mismatch")
     return raw[:offset] + bytes.fromhex("1eff2fe1") + raw[offset + 4 :]
+
+
+def keep_supply_card_counts(raw: bytes, abi: str) -> bytes:
+    """Retain the SEA prefab's 1/10 labels for one/ten draws.
+
+    SetupHcoinTab, SetupCustomTab and the two special tabs overwrite only
+    Added/Num with literal 2/20. Leave cost, ticket and result setters alone.
+    The two pairs in SpecialTab2 are alternate display branches.
+    """
+    if abi == ARM:
+        sites = (0x1647B94, 0x1647CDC, 0x1653BD8, 0x1653D28, 0x164D9B8, 0x164DB04,
+                 0x164EF54, 0x164F098, 0x164F650, 0x164F7A0)
+        patterns = (bytes.fromhex('003090e5011092e7f47293e5f82293e5001091e537ff2fe1'),) * 2
+        keep = bytes.fromhex('00f020e3')
+    elif abi == 'x86':
+        sites = (0x14C5E69, 0x14C5FD0, 0x14D1687, 0x14D17EA, 0x14CB5FC, 0x14CB75F,
+                 0x14CCB5E, 0x14CCCC5, 0x14CD224, 0x14CD38E)
+        patterns = tuple(bytes.fromhex('8d8b' + literal +
+                       '8b098b108bb2f802000089742408894c2404890424ff92f4020000')
+                         for literal in ('30d01100', 'b4c31100'))
+        keep = b'\x90' * 6
+    else:
+        raise ValueError('unknown supply client ABI')
+    result = bytearray(raw)
+    for i, site in enumerate(sites):
+        pattern = patterns[i % 2]
+        end = site + len(keep)
+        if raw[end-len(pattern):end] != pattern:
+            raise ValueError(f'unexpected supply quantity label at {site:#x}')
+        result[site:end] = keep
+    return bytes(result)
 
 
 def suppress_gacha_comment_dialog(raw: bytes) -> bytes:
@@ -322,6 +354,9 @@ def host(stage: Path, temp: Path, manifest: Path, donor: Path, sea: Path, tools_
     supplement(stage, assets, donor, sea, supplements_bundle)
     expected = ui_hashes(assets)
     stage_gal_asb(manifest, temp / "client-resources.zip", supplements_bundle)
+    if supplements_bundle.exists(ART + BUNDLES[0]):
+        from .stigmata_art import stage_obb_art
+        stage_obb_art(sea, supplements_bundle, assets, manifest)
     shutil.copyfile(manifest, assets / "client-resources.json")
     with ZipFile(assets / "client-resources.zip", "x"):
         pass
@@ -409,6 +444,10 @@ def merge(game: Path, host_apk: Path, sea: Path, shop: Path, output: Path, legac
 
     icons = icon_images(supplements_bundle)
     with ZipFile(game) as src, ZipFile(host_apk) as wrapper, ZipFile(sea) as outer, outer.open(OBB) as stream, ZipFile(stream) as obb, ZipFile(output, "x") as dst:
+        # The original Added/Num Text components must contain 1 and 10.
+        if sha_bytes(obb.read("assets/bin/Data/62b56609c4676814db0adf2f5c3b4247")) != (
+                "cdb28057c78e2ea64049f67b1e44b6fdd72f9b7d86085dbd7c7ae9e10a1b571a"):
+            raise ValueError("unexpected GachaMainPage prefab")
         if not set(icons).issubset(src.namelist()):
             raise ValueError("missing original APK icon entries")
         dex = [n for n in src.namelist() if re.fullmatch(r"classes\d*\.dex", n)]
@@ -425,6 +464,9 @@ def merge(game: Path, host_apk: Path, sea: Path, shop: Path, output: Path, legac
             with dst.open(copy.copy(item), "w") as out:
                 if name in icons:
                     out.write(icons[name])
+                elif name == "assets/bin/Data/settings.xml" and supplements_bundle.exists(ART + BUNDLES[0]):
+                    from .stigmata_art import unity_settings
+                    out.write(unity_settings(src.read(item), wrapper.read("assets/stigmata-2.bin")))
                 elif name == "AndroidManifest.xml":
                     out.write(manifest_bytes(src.read(item), legacy))
                 elif name == "classes.dex":
@@ -432,7 +474,9 @@ def merge(game: Path, host_apk: Path, sea: Path, shop: Path, output: Path, legac
                 elif name == "lib/x86/libil2cpp.so":
                     from .x86_preview import patch as patch_x86
                     client, report = patch_x86(src.read(item), wrapper.read("assets/r15-runtime.zip"))
-                    expected_client_sha = report["merged"]
+                    client = keep_supply_card_counts(client, abi)
+                    report['before_supply_labels'] = report['merged']
+                    report['merged'] = expected_client_sha = sha_bytes(client)
                     (output.parent / "x86-patches.json").write_text(json.dumps(report, indent=2), encoding="utf8")
                     out.write(client)
                 elif name == LIB:
@@ -444,6 +488,7 @@ def merge(game: Path, host_apk: Path, sea: Path, shop: Path, output: Path, legac
                     )
                     client = patch_battle_lab(client)
                     client = patch_one_click_login(patch_dispatch_port_9180(client))
+                    client = keep_supply_card_counts(client, abi)
                     expected_client_sha = sha_bytes(client)
                     out.write(client)
                 elif name == "assets/bin/Data/globalgamemanagers":
@@ -597,7 +642,12 @@ def _single(
 
         log("3/8 打 SEA 2.4 Dispatch 与本地资源注入补丁……")
         dispatch(sea, base_apk, abi)
-        build_local24.build(base_apk, donor, game_apk, practice=True)
+        art = [supp_bundle.exists(ART + name) for name in BUNDLES]
+        if any(art) and not all(art):
+            raise ValueError("Incomplete stigmata art supplement")
+        if not all(art):
+            log("旧版补充包未包含圣痕美术，沿用原始 2.4 映射")
+        build_local24.build(base_apk, donor, game_apk, practice=True, stigmata_art=all(art))
         if abi == ARM:
             with ZipFile(game_apk) as apk:
                 feedback(apk.read(LIB))

@@ -210,6 +210,7 @@ class Handler(socketserver.StreamRequestHandler):
                         logging.info("TCP %s selectors=%s", diagnostic, decode(diagnostic + "Req", payload))
                     req = decode(name + "Req", payload)
                     context = self.server.module_context
+                    guide_updates = []
                     with accounts.state.lock:
                         active_uid = accounts.uid
                         if name != "GetPlayerToken" and authenticated_uid and authenticated_uid != active_uid:
@@ -234,7 +235,7 @@ class Handler(socketserver.StreamRequestHandler):
                             if name == "PlayerLogin":
                                 authorized = authenticated_uid != 0 and uid == authenticated_uid
                             if name == 'FinishGuideReport' and authorized:
-                                result = accounts.state.finish_guides(req, context)
+                                result = accounts.state.finish_guides(req, context, sync=guide_updates)
                             elif authorized:
                                 result = server24.response(name, req, accounts.state, context)
                             else:
@@ -248,6 +249,9 @@ class Handler(socketserver.StreamRequestHandler):
                     for response, body in failure_packets(cmd, payload):
                         self.send_packet(response, body, version, self.player_uid)
                     continue
+                # The next tutorial step reads the ticket/depot immediately.
+                for number, update in guide_updates:
+                    self.send_packet(number, update, version, authenticated_uid)
                 body = self.send_packet(response, body, version, authenticated_uid)
                 if name == 'PlayerLogin' and result['retcode'] == 0:
                     with accounts.state.lock, self.server.sessions_lock:

@@ -51,6 +51,10 @@ def account_uid(state):
 def normalize_account(state):
     """Apply local limits and add fields absent from legacy schema-1 saves."""
     state['uid'] = account_uid(state)
+    # Older guided presets kept the flag even after the opening or stage 1-1.
+    if state.get('is_first_login') and (40001 in state['guide_id_list'] or any(
+            row['id'] == 10101 and row.get('is_done') for row in state['stage_list'])):
+        state['is_first_login'] = False
     main = state['main']
     previous = main.get('scoin', 0)
     main['scoin'] = business_clock24.clamp_scoin(previous)
@@ -150,6 +154,7 @@ class AccountState:
             before_weapons = [row.get('unique_id') for row in state.get('weapon_list', []) if isinstance(row, dict)]
             before_stigmata = [row.get('unique_id') for row in state.get('stigmata_list', []) if isinstance(row, dict)]
             had_uid = 'uid' in state
+            was_first_login = state['is_first_login']
             normalize_account(state)
             self._validate(state)
             self.data = state
@@ -157,7 +162,8 @@ class AccountState:
                 [row.get('unique_id') for row in state.get('weapon_list', []) if isinstance(row, dict)] != before_weapons
                 or [row.get('unique_id') for row in state.get('stigmata_list', []) if isinstance(row, dict)] != before_stigmata
             )
-            if persist_migration and (not had_uid or state['main'] != before or uids_changed):
+            if persist_migration and (not had_uid or state['main'] != before or uids_changed
+                                      or was_first_login != state['is_first_login']):
                 self._save(state)
             logging.info('Account loaded path=%s sha256=%s', self.path,
                          hashlib.sha256(self.path.read_bytes()).hexdigest())
@@ -301,7 +307,7 @@ class AccountState:
                     logging.exception('Training mailbox sync failed after commit cmd_id=%d', cmd)
             return packets
 
-    def finish_guides(self, request, ctx=None):
+    def finish_guides(self, request, ctx=None, *, sync=None):
         ids = request.get("guide_id_list", [])
         native = (ctx or {}).get('native_guides')
         if native is not None:
@@ -316,11 +322,12 @@ class AccountState:
             if compat:
                 native = {**native, **compat}
         if (not isinstance(ids, list) or not 0 < len(ids) <= 256 or
-                any(type(guide_id) is not int or (guide_id not in native if native is not None else str(guide_id) not in GUIDES) for guide_id in ids) or
-                len(set(ids)) != len(ids)):
+                any(type(guide_id) is not int or (guide_id not in native if native is not None else str(guide_id) not in GUIDES) for guide_id in ids)):
             logging.warning("OPEN unsupported or invalid guide report ids=%s", ids)
             return {"retcode": 1}
+        ids = list(dict.fromkeys(ids))
         result = {"retcode": 0, "guide_id_list": ids, "is_finish": True}
+        updates = []
         with self.lock:
             completed = set(self.data["guide_id_list"])
             pending = set(ids) - completed
@@ -328,7 +335,9 @@ class AccountState:
                 return result
             state = deepcopy(self.data)
             materials = {item["id"]: item for item in state["material_list"]}
-            for guide_id in pending:
+            for guide_id in ids:
+                if guide_id not in pending:
+                    continue
                 if native is not None:
                     config = native[guide_id]
                     if config is not None:
@@ -348,7 +357,8 @@ class AccountState:
                                     if amount:
                                         items.append((identity, level, amount))
                                 reward['items'] = items
-                                ctx['grant_reward'](state, reward)
+                                _, packets = ctx['grant_reward'](state, reward)
+                                updates.extend(packets)
                                 claimed.append(guide_id)
                             except (KeyError, ValueError, TypeError):
                                 logging.exception('OPEN unsupported native guide reward id=%s', guide_id)
@@ -364,6 +374,9 @@ class AccountState:
                     count = stack["num"] + item["num"]
                     stack["num"] = min(count, item["quantity_limit"])
             state["guide_id_list"] = sorted(completed | pending)
+            if 40001 in pending:
+                # Commit CG completion and the login flag in the same save.
+                state['is_first_login'] = False
             if native is None:
                 state["material_list"] = list(materials.values())
             self._validate(state)
@@ -374,6 +387,8 @@ class AccountState:
                     logging.exception("OPEN could not persist guide report ids=%s", ids)
                     return {"retcode": 1}
             self.data = state
+            if sync is not None:
+                sync.extend(updates)
         return result
 
 
@@ -417,8 +432,6 @@ SIMPLE_LOBBY_ACKS = {
     "GetGalInteractTriggerEvent": {"retcode": 0},
     "TakeGalInteractTriggerEvent": {"retcode": 0},
     "GetGoBack": {"retcode": 0, "go_back_end_time": 0, "login_days": 0},
-    "GetMinuteStage": {"retcode": 0, "is_open": False},
-    "GetMinuteTimes": {"retcode": 0, "left_times": 0},
     # Keep next_take_time absent so the widget does not start its timer.
     "GetOnlineRewardActivity": {"retcode": 0, "begin_time": 0, "end_time": 0},
     "GetExtractReforgeActivity": {"retcode": 0, "begin_time": 0, "end_time": 0, "is_reforge": False},
@@ -442,6 +455,13 @@ def response(name, request, account=None, ctx=None):
     if name == "FinishGuideReport":
         return account.finish_guides(request, ctx) if account is not None else {"retcode": 1}
     state = account.data if account is not None else INITIAL_STATE
+    if name in ('GetMinuteStage', 'GetMinuteTimes'):
+        from modules24 import minute_training
+        if not ctx or not ctx.get('minute'):
+            return {'retcode': 1}
+        if name == 'GetMinuteStage':
+            return minute_training.stage_data(state, ctx['minute'])
+        return minute_training.times_data(state, ctx)
     if name == 'GetStageActDifficulty':
         from modules24.battle_stage import stage_act_difficulty_snapshot
         provider = (ctx or {}).get('stage_config')
@@ -524,7 +544,8 @@ def response(name, request, account=None, ctx=None):
                for row in state[field]}
         return {"retcode": 0, "item_id_list": sorted(ids)}
     if name == "GetFinishGuideData":
-        return {"retcode": 0, "guide_id_list": sorted(state["guide_id_list"])}
+        from modules24.guide24 import client_finished_guides
+        return {"retcode": 0, "guide_id_list": client_finished_guides(state)}
     if name == "GetIsland":
         from modules24.island24 import get_island_snapshot
         candidate = dict(state, cabin_list=deepcopy(state['cabin_list']))

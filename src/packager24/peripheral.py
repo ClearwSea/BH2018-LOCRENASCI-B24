@@ -64,7 +64,7 @@ def donor_assets(donor, catalog):
     return translations, images
 
 
-def equipment_icons(catalog, prototype, sea):
+def equipment_icons(catalog, prototype, sea, art_icons=None):
     import UnityPy
     from .validation import OBB
 
@@ -94,7 +94,7 @@ def equipment_icons(catalog, prototype, sea):
             if len(bundles) != 1:
                 raise ValueError("missing or ambiguous SEA sprite bundle: " + group)
             found = set()
-            env = UnityPy.load(obb.read(bundles[0]))
+            env = UnityPy.load(art_icons if art_icons and group == 'stigmataicons' else obb.read(bundles[0]))
             for obj in env.objects:
                 if obj.type.name != "Sprite":
                     continue
@@ -279,6 +279,11 @@ def supplement(stage, assets, donor, sea, supplements_bundle):
 
     catalog_path = stage / "docs/native-catalog.json"
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    from .stigmata_art import ART, BUNDLES, remap
+    art_icons = None
+    if supplements_bundle.exists(ART + BUNDLES[0]):
+        art_icons = supplements_bundle.read_bytes(ART + BUNDLES[0])
+        remap(catalog['stigmatadata'])
     catalog["textmap"], extra = donor_assets(donor, catalog)
     catalog_path.write_text(json.dumps(catalog, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     for theme in SUPPLY_THEMES:
@@ -289,7 +294,7 @@ def supplement(stage, assets, donor, sea, supplements_bundle):
         extra["prototype-assets/sea24-supply-" + theme + ".png"] = data
     proto = assets / "prototype-data.json"
     data = json.loads(proto.read_text(encoding="utf-8"))
-    extra.update(equipment_icons(catalog, data, sea))
+    extra.update(equipment_icons(catalog, data, sea, art_icons))
     extra.update(material_icons(catalog, data, sea))
     material_labels(catalog, data)
     extra.update(exboss_banners(catalog, data, sea))

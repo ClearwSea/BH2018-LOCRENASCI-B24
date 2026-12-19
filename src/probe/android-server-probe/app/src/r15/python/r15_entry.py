@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 from threading import RLock
-from urllib.parse import unquote
+from urllib.parse import quote, unquote, unquote_plus
 import zipfile
 
 _runtime = None
@@ -84,7 +84,82 @@ def native_catalog(stage):
     return read_json_catalog(stage / 'docs/native-catalog.json')
 
 
-def start(context):
+def _dorm_tutorial_room(state, raw):
+    """Choose the editable bedroom for tutorial 9562, before Unity reads USD_<uid>."""
+    if 9562 in state.get('guide_id_list', ()):
+        return raw
+    house = state.get('dormitory', {}).get('houses', {}).get('101')
+    if house is not None and 1012 not in house.get('rooms', ()):
+        return raw
+    # The selected room belongs to Unity's per-user preferences, not the public
+    # visit-room setting in GetDormDataRsp. Both IDs are remembered across saves.
+    prefs = json.loads(unquote_plus(raw)) if raw else {}
+    if not isinstance(prefs, dict):
+        return raw
+    visits = prefs.get('_lastVisitDormitoryRoomID', [])
+    # Unity writes {} until the first visit, then a list of Key/Value entries.
+    if visits == {}:
+        visits = []
+    if not isinstance(visits, list) or any(not isinstance(v, dict) for v in visits):
+        return raw
+    home = next((v for v in visits if v.get('Key') == 101), None)
+    if (prefs.get('_selfDormitoryRoomID') == 1012 and prefs.get('_lastVisitDormitoryID') == 101
+            and home and home.get('Value') == 1012):
+        return raw
+    if home is None:
+        visits.append({'Key':101, 'Value':1012})
+    else:
+        home['Value'] = 1012
+    prefs.update(_selfDormitoryRoomID=1012, _lastVisitDormitoryID=101, _lastVisitDormitoryRoomID=visits)
+    return quote(json.dumps(prefs, ensure_ascii=False, separators=(',', ':'), allow_nan=False), safe='')
+
+
+def _story_difficulty(state, raw, session, previous, switched=False):
+    # All local saves can share UID 1. Only consume a switch once, before Unity
+    # reads its preferences. Older active saves have no import marker.
+    if not raw or (not switched and session == previous):
+        return raw
+    if not switched and not session and (previous is not None or state.get('main', {}).get('level') != 1
+                        or any(r['id'] == 10102 and (r.get('enter_times') or r.get('is_done'))
+                               for r in state.get('stage_list', ()))):
+        return raw
+    prefs = json.loads(unquote_plus(raw))
+    if not isinstance(prefs, dict) or prefs.get('_difficulty') not in (2, 3):
+        return raw
+    prefs['_difficulty'] = 1
+    return quote(json.dumps(prefs, ensure_ascii=False, separators=(',', ':'), allow_nan=False), safe='')
+
+
+def _prepare_player_prefs(context, state, switched=False):
+    from server24 import account_uid
+    try:
+        prefs = context.getSharedPreferences(str(context.getPackageName()) + '.v2.playerprefs', 0)
+        key = 'USD_' + str(account_uid(state))
+        raw = str(prefs.getString(key, ''))
+        updated = _dorm_tutorial_room(state, raw)
+        receipt = _files / 'formal-import.json'
+        session = ''
+        if receipt.is_file():
+            try:
+                meta = json.loads(receipt.read_bytes())
+                if isinstance(meta, dict) and isinstance(meta.get('story_session'), str):
+                    session = meta['story_session']
+            except (OSError, ValueError):
+                logging.warning('Cannot read story session')
+        marker = 'bh24_story_' + key
+        previous = str(prefs.getString(marker, '')) if prefs.contains(marker) else None
+        updated = _story_difficulty(state, updated, session, previous, switched)
+        if updated != raw or previous != session:
+            edit = prefs.edit().putString(marker, session)
+            if updated != raw:
+                edit.putString(key, updated)
+            if not edit.commit():
+                logging.warning('Could not persist Unity preferences')
+    except (ValueError, TypeError, UnicodeError):
+        logging.warning('Preserved unrecognized Unity preferences')
+
+
+def start(context, launching_game=True):
     global _runtime
     stage = prepare(context)
     files = _files
@@ -93,6 +168,8 @@ def start(context):
     from standalone_runtime24 import Runtime
     _runtime = Runtime(stage, files / 'save' / 'account.json', 'local',
                        module_context=make_context, cached_sdk_identity=cached_sdk_identity(context))
+    if launching_game:
+        _prepare_player_prefs(context, _runtime.http.accounts.state.data)
     addresses = _runtime.start()
     print('R15 listening: ' + str(addresses), flush=True)
 
@@ -203,6 +280,10 @@ def import_save():
     _backup_save(path)
     account._save(state)
     source.unlink()
+
+
+def prepare_switched_save(context):
+    _prepare_player_prefs(context, json.loads((_files / 'save/account.json').read_bytes()), switched=True)
 
 
 def export_save():

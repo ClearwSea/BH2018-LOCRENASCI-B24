@@ -172,7 +172,7 @@ def _dependencies(ctx):
 
 
 def completed_chapter_ids(state, catalog):
-    """Derive fully completed editor-visible story chapters from native rows."""
+    """The map gates the next chapter on the normal story path, not stars/EX."""
     from modules24.presets_gm import _available
     progress = {row['id']: row for row in state.get('stage_list', [])}
     if len(progress) != len(state.get('stage_list', [])):
@@ -183,7 +183,8 @@ def completed_chapter_ids(state, catalog):
             continue
         chapter = int(meta.get('chapterId') or 0)
         difficulty = int(meta.get('difficulty') or 1)
-        if chapter <= 0 or difficulty not in (1, 2, 3):
+        # Hard 1-1 itself requires normal 2-5. Including it here deadlocks 2.
+        if chapter <= 0 or difficulty != 1 or int(meta['IsTrunk']) != 1:
             continue
         row = progress.get(int(meta['levelId']))
         complete = bool(row and row.get('is_done') and row.get('progress', 0) >= int(meta['maxProgress']))
@@ -282,7 +283,12 @@ def stage_snapshot(state, req_bytes, ctx):
         rows.append(_empty_stage(training))
     config_provider = ctx.get('stage_config')
     configs = getattr(config_provider, 'stage_configs', {})
+    requested = None if is_all else set(ids)
+    available = ctx['stage_available']
+    read_only = getattr(available, 'snapshot_read_only', False) is True
     for stage_id, config in configs.items():
+        if requested is not None and stage_id not in requested:
+            continue
         if stage_id in stored or state['main']['level'] < config['unlockPlayerLevel']:
             continue
         prerequisites = [x for x in config['preLevelID'] if x]
@@ -290,7 +296,9 @@ def stage_snapshot(state, req_bytes, ctx):
                p not in configs or stored[p].get('progress', 0) < configs[p]['maxProgress']
                for p in prerequisites):
             continue
-        if not ctx['stage_available'](deepcopy(state), deepcopy(config)):
+        # Only the built-in read-only predicate can share the snapshot.
+        # Keep arbitrary provider mutations isolated per candidate.
+        if not (available(state, config) if read_only else available(deepcopy(state), deepcopy(config))):
             continue
         rows.append(_empty_stage(stage_id))
     completed = set(state.get('finished_chapter_list', []))
@@ -299,7 +307,7 @@ def stage_snapshot(state, req_bytes, ctx):
         completed.update(completed_chapter_ids(state, chapter_catalog))
     result = {'retcode': 0, 'is_all': is_all,
               'finished_chapter_list': sorted(completed),
-              'stage_list': [encode('Stage', row) for row in rows if is_all or row['id'] in ids]}
+              'stage_list': [encode('Stage', row) for row in rows if requested is None or row['id'] in requested]}
     return [(42, encode('GetStageDataRsp', result))]
 
 
@@ -370,6 +378,12 @@ def stage_begin(state, req_bytes, ctx):
         return [(44, _uint(1, 4))]
     if not is_weekday and stage.get('enter_times', 0) >= config['enterTimes']:
         return [(44, _uint(1, 7))]
+    preview = deepcopy(state)
+    minute = stage_id in ctx.get('minute', {}).get('stages', {})
+    if minute:
+        from modules24 import minute_training
+        if not minute_training.enter(preview, stage_id, ctx):
+            return [(44, _uint(1, 7))]
     plan = ctx['stage_plan'](deepcopy(state), deepcopy(config), deepcopy(stage))
     _drops(plan)
     preflight = ctx.get('stage_preflight')
@@ -379,7 +393,6 @@ def stage_begin(state, req_bytes, ctx):
     response = _uint(1, 0) + _uint(2, stage_id) + _uint(3, stage.get('progress', 0))
     response += b''.join(_message_field(4, _drop_wire(row)) for row in plan)
     response += _uint(5, 0) + _message_field(6, key.encode('ascii')) + _uint(7, 0)
-    preview = deepcopy(state)
     target = next((row for row in preview.setdefault('stage_list', []) if row['id'] == stage_id), None)
     if target is None:
         target = dict(stage)
@@ -395,7 +408,10 @@ def stage_begin(state, req_bytes, ctx):
                          'begin_response': response.hex(), 'first_clear': not target.get('is_done', False),
                          'assistant_uid': assistant}
     state.clear(); state.update(preview)
-    return [(44, response)]
+    packets = [(44, response)]
+    if minute:
+        packets += minute_training.packets(preview, ctx)
+    return packets
 
 
 def stage_end(state, req_bytes, ctx):
@@ -463,6 +479,8 @@ def stage_end(state, req_bytes, ctx):
         stage['challenge_index_list'] = sorted(set(stage.get('challenge_index_list', [])) | set(challenges))
         stage['progress'] = config['maxProgress']
         stage['is_done'] = True
+        if stage_id == 10101 and preview.get('is_first_login'):
+            preview['is_first_login'] = False
         if ctx.get('dorm_events'):
             from modules24.dormitory24 import record_dorm_win
             record_dorm_win(preview, active['avatar_id_list'],
@@ -494,6 +512,9 @@ def stage_end(state, req_bytes, ctx):
     if status == 1 and ctx.get('weekday_catalog') is not None and stage_id in ctx['weekday_catalog']['stages']:
         from modules24.weekday_training import snapshot as weekday_snapshot
         packets += weekday_snapshot(preview, b'', ctx)
+    if status == 1 and ctx.get('minute'):
+        from modules24 import minute_training
+        packets += minute_training.changes(state, preview, ctx, stage_id=stage_id)
     if status == 1 and ctx.get('steps') and config['type'] in (7,13):
         from modules24.economy_gacha import mission_data
         packets += mission_data(preview,b'',ctx)
@@ -681,6 +702,8 @@ def load_compat_stage_provider(apk_path):
     def stage_available(state, config):
         # Compatibility policy: progression and player level are checked by stage_begin.
         return True
+
+    stage_available.snapshot_read_only = True
 
     def stage_plan(state, config, stage):
         """1.9 first-display compatibility policy, not historical drop RNG."""

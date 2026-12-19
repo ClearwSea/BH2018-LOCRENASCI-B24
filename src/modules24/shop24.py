@@ -5,6 +5,10 @@ selection and price tiers. These are numeric selections only. Names, icons and
 inventory data always come from the local B24 client.
 """
 
+# The client looks up the *next* price even when rendering a sold-out card.
+DAILY_LIMIT = 9999
+PRICE_ROWS = DAILY_LIMIT + 1
+
 MATERIALS = (
     1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 3001, 3002, 3003,
     3004, 3005, 3006, 3007, 3008, 4001, 4002, 4003, 4004, 4005, 4006,
@@ -191,7 +195,7 @@ def definitions():
             row = dict(ID=gid, ItemID=item, ItemNum=qty, ItemLevel=int(20000 <= item < 40000),
                        SCoinCost=coins, HCoinCost=crystals, MCoinCost=0,
                        PriceRateID=10, Discount=10000, IsSuperWorth=0,
-                       MaxBuyType=int(limited), MaxBuyTimes=1 if limited else 9999)
+                       MaxBuyType=int(limited), MaxBuyTimes=1 if limited else DAILY_LIMIT)
             for n in range(1, 6):
                 row[f'CostItemId{n}'] = row[f'CostItemNum{n}'] = 0
             if gid in result or not 0 < item < 100000:

@@ -100,6 +100,12 @@ def snapshot(state, req_bytes, ctx):
         if str(identity) in runtime.get('opened', {}):
             item += _u(13, runtime['opened'][str(identity)])
         body += _msg(2, item)
+    if ctx.get('minute'):
+        from modules24 import minute_training
+        if minute_training.is_open(state, ctx['minute']):
+            item = _u(1, minute_training.ACTIVITY) + b''.join(_u(2, sid) for sid in ctx['minute']['stages'])
+            item += _u(3, 0) + _u(4, start) + _u(5, end) + _u(6, end) + _u(12, start)
+            body += _msg(2, item)
     # Keep previously played single-player archives visible without enabling raid schedules.
     played = {r['id'] for r in state['stage_list'] if r.get('is_done')}
     for identity,target in ctx.get('activity_targets',{}).items():

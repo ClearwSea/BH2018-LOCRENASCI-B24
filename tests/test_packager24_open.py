@@ -13,6 +13,92 @@ import client_patches24
 
 
 class OpenPackager24Tests(unittest.TestCase):
+    def test_unity_expansion_matches_installed_obb_tail(self):
+        import hashlib
+        from packager24.stigmata_art import unity_settings
+        directory = b'prefix' + bytes(65558)
+        settings = b'<bool name="b3302499795bbdb3ac585407e56fb071">True</bool>'
+        key = hashlib.md5(bytes(65558), usedforsecurity=False).hexdigest().encode()
+        self.assertEqual(unity_settings(settings, directory), b'<bool name="'+key+b'">True</bool>')
+        with self.assertRaises(ValueError):
+            unity_settings(settings, b'incomplete')
+
+    def test_stigmata_obb_update_keeps_other_entries_and_import_metadata(self):
+        import hashlib
+        import io
+        from packager24 import stigmata_art as art
+        from packager24.validation import OBB, OBB_PACK
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, 'w') as z:
+            for i, name in enumerate(reversed(art.BUNDLES)):
+                z.writestr(art.ROOT+name, b'old'*8)
+                z.writestr(str(i), b'other'*50, zipfile.ZIP_DEFLATED)
+        original = stream.getvalue()
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            with zipfile.ZipFile(root/'sea', 'w') as outer:
+                outer.writestr(OBB, original)
+            meta = dict(path=OBB_PACK, size=len(original), sha256=hashlib.sha256(original).hexdigest())
+            manifest = root/'manifest'
+            manifest.write_text(json.dumps(dict(entries=[meta])))
+            for i,name in enumerate(art.BUNDLES):
+                path = root/(art.ART+name)
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_bytes(b'new'*(i*20+1))
+            class Supplement:
+                def read_bytes(self, name):
+                    return (root/name).read_bytes()
+            art.stage_obb_art(root/'sea', Supplement(), root, manifest)
+            entry = json.loads(manifest.read_bytes())['entries'][0]
+            install = entry.pop('installed')
+            self.assertEqual(entry, meta)
+            out, pos = bytearray(), 0
+            for n,change in enumerate(install['changes']):
+                out.extend(original[pos:change['offset']])
+                out.extend((root/f'stigmata-{n}.bin').read_bytes())
+                pos = change['offset'] + change['remove']
+            self.assertEqual(pos, len(original))
+            self.assertEqual(len(out), install['size'])
+            self.assertEqual(hashlib.sha256(out).hexdigest(), install['sha256'])
+            with zipfile.ZipFile(io.BytesIO(out)) as z:
+                for i,name in enumerate(art.BUNDLES):
+                    self.assertEqual(z.read(art.ROOT+name), b'new'*(i*20+1))
+                    self.assertEqual(z.read(str(i)), b'other'*50)
+
+    @staticmethod
+    def art_rows():
+        rows = []
+        for item in (31441,31442,31443,31451,31452,31453,31454):
+            icon, tattoo = ('S4BN_3','S4BN_tattoo_3') if item < 31450 else ('S3AO_1','S3AO_tattoo_1')
+            rows.append(dict(ID=str(item), iconPath='SpriteOutput/StigmataIcons/'+icon,
+                             imagePath=icon+('_Upgrade' if item in (31443,31454) else ''),
+                             smallIcon='SpriteOutput/StigmataSmallIcon/'+tattoo,
+                             tattooPath='UI/StigmataTexture/'+tattoo, displayTitle=str(item)))
+        return rows
+
+    def test_stigmata_art_retains_ids_and_upgrade_paths(self):
+        from packager24.stigmata_art import remap
+        rows = self.art_rows() + [{'ID':'31463'}]
+        remap(rows)
+        for original, row in zip(self.art_rows(), rows):
+            self.assertEqual(row['ID'], original['ID'])
+            self.assertEqual(row['displayTitle'], original['displayTitle'])
+            icon = 'S3AO_1' if int(row['ID']) < 31450 else 'S4BN_3'
+            self.assertEqual(row['iconPath'], 'SpriteOutput/StigmataIcons/'+icon)
+            self.assertEqual(row['imagePath'], icon+('_Upgrade' if row['ID'] in ('31443','31454') else ''))
+            for field in ('smallIcon','tattooPath'):
+                self.assertTrue(row[field].endswith(icon.replace('_','_tattoo_')))
+        self.assertEqual(rows[-1], {'ID':'31463'})
+
+    def test_stigmata_art_rejects_missing_or_unexpected_rows(self):
+        from packager24.stigmata_art import remap
+        with self.assertRaises(ValueError):
+            remap(self.art_rows()[:-1])
+        rows = self.art_rows()
+        rows[0]['iconPath'] = 'unknown'
+        with self.assertRaises(ValueError):
+            remap(rows)
+
     def test_no_hardcoded_local_paths_in_src(self):
         forbidden = ("G:/", "G:\\", "stigmata-fix-20261107", "release-v0.2.1", "release-v0.1.2", "BH3_CLIENT19_ANALYSIS_DIR")
         hits = []
@@ -102,7 +188,7 @@ class OpenPackager24Tests(unittest.TestCase):
         )
         after = int(time.time())
         raw_items = rsp["bulletin_list"]
-        self.assertEqual(len(raw_items), 16)
+        self.assertEqual(len(raw_items), 18)
         parsed = []
         for raw in raw_items:
             row = {}
@@ -111,16 +197,22 @@ class OpenPackager24Tests(unittest.TestCase):
                 row[name] = val.decode("utf-8") if wire == 2 else val
             parsed.append(row)
         tab0 = [r for r in parsed if r.get("type") == 0]
-        self.assertEqual(len(tab0), 7)
+        self.assertEqual(len(tab0), 8)
         guide = next(r for r in tab0 if r["title_button"] == "V2.4离线版说明")
-        update = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.5")
+        update = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.6")
+        approved = update["content"]
+        # Pin the approved text without requiring local release drafts in the main ZIP.
+        self.assertEqual(hashlib.sha256(approved.encode()).hexdigest(),
+                         "4cd2f7350bd9e001348bbf4c1a374eea7b6d56f6bc2cf98784bc038427981890")
+        v025 = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.5")
+        self.assertIn("该公告面向V0.2.5", v025["content"])
         v023 = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.3")
         self.assertIn("该公告面向V0.2.3", v023["content"])
-        self.assertIn("模拟舰长互动机制", update["content"])
-        self.assertIn("<color=#00C3FFFF>标准、和平</color>", update["content"])
-        self.assertNotIn("轻度", update["content"])
-        self.assertIn("小心<color=#FF4040FF>炸弹</color>", update["content"])
-        self.assertIn("置换空间可免费刷新", update["content"])
+        self.assertIn("模拟舰长互动机制", v025["content"])
+        self.assertIn("<color=#00C3FFFF>标准、和平</color>", v025["content"])
+        self.assertNotIn("轻度", v025["content"])
+        self.assertIn("小心<color=#FF4040FF>炸弹</color>", v025["content"])
+        self.assertIn("置换空间可免费刷新", v025["content"])
         import re
         import xml.etree.ElementTree as ET
         rich = re.sub(r'<color=(#[0-9A-F]{8})>', r'<color value="\1">', update["content"])
@@ -141,14 +233,16 @@ class OpenPackager24Tests(unittest.TestCase):
         self.assertGreater(guide["weight"], update["weight"])
         self.assertGreater(update["weight"], update_v011["weight"])
         self.assertIn("详见左侧更新公告", guide["content"])
-        self.assertIn("<color=#FF4040FF>当前版本为V0.2.5</color>", update["content"])
+        self.assertIn("<color=#FF4040FF>当前版本为V0.2.6</color>", update["content"])
         self.assertIn("<color=#FF4040FF>该公告面向V0.1.2</color>", old["content"])
         self.assertIn("圣痕词缀洗炼异常", old["content"])
         self.assertEqual(len({r["id"] for r in parsed}), len(parsed))
         for kind in (0, 1):
             rows = [r for r in parsed if r["type"] == kind]
-            self.assertEqual([r["weight"] for r in rows], [1000, 105, 104, 103, 102, 101, 100])
-            self.assertEqual([r["id"] for r in rows], [v + kind for v in (201801, 201861, 201851, 201841, 201831, 201821, 201811)])
+            self.assertEqual([r["weight"] for r in rows], [1000, 106, 105, 104, 103, 102, 101, 100])
+            self.assertEqual([r["id"] for r in rows], [v + kind for v in (201801, 201871, 201861, 201851, 201841, 201831, 201821, 201811)])
+            self.assertEqual(rows[2]["content"], v025["content"])
+            self.assertEqual(bulletin24.response({"type": 2, "bulletin_id_list": [201871 + kind]})["bulletin_list"][0].count(approved.encode()), 1)
             self.assertEqual(rows[1]["content"], update["content"])
             self.assertEqual(sum("当前版本为" in r["content"] for r in rows), 1)
             for label in ("本次修复与改进", "温馨提示", "更新提示", "问题反馈"):

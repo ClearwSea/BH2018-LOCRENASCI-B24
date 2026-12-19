@@ -353,7 +353,7 @@ final class LauncherStore {
     void saveEditedFormal(String expectedHash, byte[] edited, File backupRoot, boolean backupOnce) throws Exception {
         synchronized (LOCK) {
             requireEditorTarget("formal", expectedHash);
-            replaceFormalFromEditor(edited, choices().optString("save_name", "当前存档"), backupRoot, null, backupOnce);
+            replaceFormalFromEditor(edited, choices().optString("save_name", "当前存档"), backupRoot, null, backupOnce, true);
         }
     }
 
@@ -382,7 +382,7 @@ final class LauncherStore {
                 writeVerifiedBackup(backupRoot, backup, destination, null, true);
                 editorBackupComplete(backupRoot, backup, protectedHistory);
             }
-            if (existing && !pending) replaceFormalFromEditor(edited, "历史存档", backupRoot, protectedHistory, backup != null);
+            if (existing && !pending) replaceFormalFromEditor(edited, "历史存档", backupRoot, protectedHistory, backup != null, false);
             else stageSave(edited, "历史存档", "应用内自动备份");
         }
     }
@@ -406,13 +406,13 @@ final class LauncherStore {
                 writeVerifiedBackup(backupRoot, backup, destination, null, true);
                 editorBackupComplete(backupRoot, backup);
             }
-            if (existing && !pending) replaceFormalFromEditor(edited, "新建存档", backupRoot, null, backup != null);
+            if (existing && !pending) replaceFormalFromEditor(edited, "新建存档", backupRoot, null, backup != null, false);
             else stageSave(edited, "新建存档", "应用内存档编辑器");
         }
     }
 
     /** Cover both selection staging and the existing recoverable account/receipt import. */
-    private void replaceFormalFromEditor(byte[] edited, String name, File backupRoot, File protectedHistory, boolean backupOnce) throws Exception {
+    private void replaceFormalFromEditor(byte[] edited, String name, File backupRoot, File protectedHistory, boolean backupOnce, boolean sameSave) throws Exception {
         if (editorJournal().exists()) throw new IOException("尚有未恢复的编辑事务");
         JSONObject saved = new JSONObject();
         saved.put("previous", choices()).put("edited_sha256", hash(edited));
@@ -420,7 +420,7 @@ final class LauncherStore {
         write(editorJournal(), saved.toString().getBytes("UTF-8"));
         try {
             stageSave(edited, name, "应用内存档编辑器");
-            commitPendingSaveLocked(backupOnce, backupRoot, protectedHistory);
+            commitPendingSaveLocked(backupOnce, backupRoot, protectedHistory, sameSave);
             recoverEditorSelection();
         } catch (Exception error) {
             recoverLocked();
@@ -576,9 +576,9 @@ final class LauncherStore {
         commitPendingSave(keepBackup, backupRoot, null);
     }
     private void commitPendingSave(boolean keepBackup, File backupRoot, File protectedHistory) throws Exception {
-        synchronized (LOCK) { commitPendingSaveLocked(keepBackup, backupRoot, protectedHistory); }
+        synchronized (LOCK) { commitPendingSaveLocked(keepBackup, backupRoot, protectedHistory, false); }
     }
-    private void commitPendingSaveLocked(boolean keepBackup, File backupRoot, File protectedHistory) throws Exception {
+    private void commitPendingSaveLocked(boolean keepBackup, File backupRoot, File protectedHistory, boolean sameSave) throws Exception {
         recoverLocked();
         JSONObject selected = choices(); String staged = selected.optString("save_stage");
         if (staged.isEmpty()) return;
@@ -588,6 +588,13 @@ final class LauncherStore {
         imported.put("uid", value.getLong("uid")).put("source", "user-document-picker");
         imported.put("source_name", selected.optString("save_name")).put("source_path", selected.optString("save_path"));
         imported.put("sha256", hash(raw)).put("imported_at", System.currentTimeMillis());
+        // Keep the switch marker inside the recoverable account/receipt transaction.
+        // Editing the active account must not count as selecting another save.
+        if (!sameSave) imported.put("story_session", UUID.randomUUID().toString());
+        else if (receipt().isFile()) {
+            JSONObject old = new JSONObject(new String(read(receipt()), "UTF-8"));
+            if (old.has("story_session")) imported.put("story_session", old.getString("story_session"));
+        }
         byte[] receiptRaw = imported.toString().getBytes("UTF-8");
         String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(new java.util.Date()) + "-" + UUID.randomUUID();
         String backupName = "launcher-save-recovery/" + stamp;

@@ -120,6 +120,24 @@ def contributions(state,ctx,rows):
                 progress(rows,state,mid,amount,int(task['totalProgress']))
 
 
+def record_adventure_team(state, ctx, adventure, avatars):
+    """Record each regular commission once, including before step 18 opens."""
+    counts = adventure.setdefault('completed_by_avatar', {})
+    # Only an existing single-avatar challenge can prove participation in
+    # older saves. Raw quest totals include other teams and key quests.
+    previous = {r['mission_id']:r.get('progress', 0) for r in state['mission_list']}
+    for step in ctx.get('steps', {}).values():
+        for mid in ids(step['challengeMissionList']):
+            row = ctx['roll_conditions'].get(mid)
+            if row and row['finishWay'] == '194' and previous.get(mid):
+                targets = ids(row['finishParaStr'])
+                if len(targets) == 1 and targets[0] in avatars:
+                    key = str(targets[0])
+                    counts[key] = max(counts.get(key, 0), previous[mid])
+    for key in set(map(str, avatars)):
+        counts[key] = counts.get(key, 0) + 1
+
+
 def project_missions(state,ctx):
     rows = {r['mission_id']:r for r in state['mission_list']}
     contributions(state,ctx,rows)
@@ -145,6 +163,18 @@ def project_missions(state,ctx):
                 amount = 0
                 if way in (5,157):
                     amount = int(param in done)
+                elif way==155:
+                    amount = int(rows.get(ctx['minute']['graduation'],{}).get('status')==5)
+                elif way==185:
+                    allowed = set(ids(r['finishParaStr']))
+                    amount = sum(w['id'] in allowed for w in state.get('weapon_list',[]))
+                elif way==194:
+                    adventure = state.get('openworld_runtime',{}).get('adventure',{})
+                    counts = adventure.get('completed_by_avatar',{})
+                    amount = max((counts.get(str(a),0) for a in ids(r['finishParaStr'])),default=0)
+                elif way==94:
+                    adventure = state.get('openworld_runtime',{}).get('adventure',{})
+                    amount = max(adventure.get('peak',0),adventure.get('level',0))
                 elif way==24:
                     amount = max((a.get('star',0) for a in state['avatar_list'] if a['avatar_id']==param),default=0)
                 elif way==38:

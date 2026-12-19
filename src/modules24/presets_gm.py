@@ -423,7 +423,9 @@ def native_guide_ids(catalog):
 
 def client_compat_guide_ids(catalog):
     """Include client-reported guides whose source rows have regional filters."""
-    identities = {1054, 1055, 9102, 9103, 9106}
+    # SEA reports the complete FinishOnEnd group of tutorial step 91032,
+    # including the stage and mission shortcuts, even on the bridge path.
+    identities = {1054, 1055, 1059, 9102, 9103, 9106, 9107}
     found = [row for row in catalog['tutorialdata'] if int(row['id']) in identities
              and _available({**row, 'EffectRegionList': 'all'})]
     if {int(row['id']) for row in found} != identities or len(found) != len(identities):
@@ -472,6 +474,7 @@ def build_standard_preset(account, catalog, kind):
     base['guide_id_list'] = []
     base['material_list'] = []
     if kind != 'full_level':
+        base['minute_training'] = {'entry_level': 1}
         AccountState._validate(base)
         return base
     temp = AccountState()

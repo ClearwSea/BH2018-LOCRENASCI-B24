@@ -2,6 +2,21 @@
 
 [最新发布与下载](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest) · [Latest release and downloads](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest)
 
+## [B24-V0.2.7](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/tag/v0.2.7) (2026-12-21)
+
+- 修复关卡与远征结算、基地、宿舍、装备、满仓奖励及邮件领取问题。切档前自动备份，压缩长期历史记录。降级请使用更新前导出的存档。
+- Fixed stage and expedition rewards, Base, Dorm, gear, inventory and mail issues. Added backups before switching saves and lossless history compression. To downgrade, restore a copy exported before updating.
+
+## [B24-V0.2.6](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/tag/v0.2.6) (2026-12-19)
+
+- 优化存档加载，修复开荒引导、主线章节、集训、商店、宿舍装修、十连显示和切档难度问题，补齐两套圣痕素材。
+- Improved save loading, early progression, story chapters, training, shopping, dorm decoration, ten-pull results and difficulty after switching saves. Added artwork for two stigmata sets.
+
+## [B24-V0.2.5](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/tag/v0.2.5) (2026-12-15)
+
+- 新增无尽深渊模拟舰长互动、标准与和平模式，整理商店。
+- Added simulated Abyss interactions with standard and peaceful modes and reorganized shops.
+
 ## [B24-V0.2.3](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/tag/v0.2.3) (2026-12-15)
 
 - 尝试修复词缀强化卡死、装备列表跳动、体力恢复与战斗复活问题，完善道具使用和装备操作。

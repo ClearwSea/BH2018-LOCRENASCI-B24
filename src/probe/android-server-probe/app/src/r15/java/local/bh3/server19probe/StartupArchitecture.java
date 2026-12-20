@@ -158,6 +158,7 @@ final class StartupArchitecture {
         String message;
         switch (result) {
             case WRONG_X86: message = "手机建议安装 [A32] 版。"; break;
+            case NO_32: message = "系统未声明对应的 32 位运行环境。没有兼容转译支持时游戏无法启动。"; break;
             case WRONG_ARM: message = "当前模拟器建议安装 [X86] 版。"; break;
             case PARTIAL: message = "此设备可能只有部分 CPU 核心能运行 32 位游戏，性能可能受限。确认后不再提醒。"; break;
             case RISK: message = "部分新款麒麟或天玑设备运行 32 位游戏时可能闪退、卡死或黑屏，即使有转译层也可能发生。"; break;

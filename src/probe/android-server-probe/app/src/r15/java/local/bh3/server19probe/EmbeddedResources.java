@@ -92,17 +92,21 @@ final class EmbeddedResources {
                 File file = target(context, entry.getName());
                 file.getParentFile().mkdirs();
                 File part = new File(file.getPath() + ".part");
-                MessageDigest digest = MessageDigest.getInstance("SHA-256"); long size = 0;
-                try (FileOutputStream out = new FileOutputStream(part)) {
-                    int count;
-                    while ((count = zip.read(buffer)) != -1) {
-                        out.write(buffer, 0, count); digest.update(buffer, 0, count); size += count;
-                        bytes.add(count);
+                try {
+                    MessageDigest digest = MessageDigest.getInstance("SHA-256"); long size = 0;
+                    try (FileOutputStream out = new FileOutputStream(part)) {
+                        int count;
+                        while ((count = zip.read(buffer)) != -1) {
+                            out.write(buffer, 0, count); digest.update(buffer, 0, count); size += count;
+                            bytes.add(count);
+                        }
+                        out.getFD().sync();
                     }
-                    out.getFD().sync();
+                    if (size != item.getLong("size") || !hex(digest.digest()).equals(item.getString("sha256"))) throw new IOException("Resource verification failed");
+                    Os.rename(part.getPath(), file.getPath());
+                } finally {
+                    if (part.exists() && !part.delete()) android.util.Log.w("B24", "Cannot remove partial resource");
                 }
-                if (size != item.getLong("size") || !hex(digest.digest()).equals(item.getString("sha256"))) throw new IOException("Resource verification failed");
-                Os.rename(part.getPath(), file.getPath());
                 done++;
                 if (done % 30 == 0 || done == total) progress.update("正在解压离线资源 " + done + "/" + total + "，请稍候……");
             }
@@ -230,8 +234,12 @@ final class EmbeddedResources {
                 extract(context, context.getAssets().open("client-resources.zip"), expected, progress, extractProgress);
             }
             File part = new File(receipt.getPath() + ".part");
-            try (FileOutputStream out = new FileOutputStream(part)) { out.write(version.getBytes("UTF-8")); out.getFD().sync(); }
-            Os.rename(part.getPath(), receipt.getPath());
+            try {
+                try (FileOutputStream out = new FileOutputStream(part)) { out.write(version.getBytes("UTF-8")); out.getFD().sync(); }
+                Os.rename(part.getPath(), receipt.getPath());
+            } finally {
+                if (part.exists() && !part.delete()) android.util.Log.w("B24", "Cannot remove partial receipt");
+            }
         } else if (videoSource == null) {
             progress.skipped("verify");
         }

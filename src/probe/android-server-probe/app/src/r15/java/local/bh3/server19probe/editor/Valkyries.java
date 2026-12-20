@@ -385,7 +385,7 @@ final class Valkyries {
             row.action(current==instance?"已装备":"装备",()->{
                 if(instance==current) return;
                 int previousSlot=m.ownerSlot(instance);
-                if(slot==0 && owner!=null && !eligible(m.gearMeta(m.gear(current)),id(owner),0)) {
+                if(slot==0 && owner!=null && (current==0 || !eligible(m.gearMeta(m.gear(current)),id(owner),0))) {
                     Toast.makeText(e.activity,"原持有者无法使用交换的武器",Toast.LENGTH_SHORT).show();
                     return;
                 }

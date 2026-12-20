@@ -71,7 +71,17 @@ def test_item3_venture_loop():
 def test_item4_expedition_loop():
     state = _make_state()
     req = proto24.encode("IslandStorySweepReq", {"sweep_id": 1, "avatar_id_list": [101]})
-    out = island24._handle_story_sweep(state, req, None)
+    from modules24 import native_missions
+    from copy import deepcopy
+    import os
+    before = deepcopy(state)
+    assert dict(island24._handle_story_sweep(state, req, None))[1206] == b'\x08\x01'
+    assert state == before
+    ctx = native_missions.load(Path(os.environ.get('BH24_RUNTIME', Path(__file__).resolve().parents[1] / 'work/runtime'))/'docs/native-catalog.json')
+    ctx['stage_config'] = lambda sid: dict(maxProgress=1, challengeCount=3, unlockPlayerLevel=7)
+    state['main']['level'] = 35
+    state['stage_list'][0].update(progress=1, challenge_index_list=[0,1,2])
+    out = island24._handle_story_sweep(state, req, ctx)
     cmds = dict(out)
     assert 1206 in cmds and 1208 in cmds and 11 in cmds and 42 in cmds
     assert state["main"]["stamina"] == 148
@@ -82,7 +92,11 @@ def test_item4_expedition_loop():
     assert 35 <= (row["over_time"] - island24._now(None)) <= 45
 
     rreq = proto24.encode("TakeIslandStorySweepRewardReq", {"sweep_id": 1})
-    rout = island24._handle_take_story_sweep_reward(state, rreq, None)
+    assert dict(island24._handle_take_story_sweep_reward(state, rreq, ctx))[1210] == b'\x08\x01'
+    ctx['business_now'] = row['over_time']
+    rout = island24._handle_take_story_sweep_reward(state, rreq, ctx)
+    assert dict(island24._handle_take_story_sweep_reward(state, rreq, ctx))[1210] == b'\x08\x01'
+    assert not any(r['id']==10101 for r in state['material_list'])
     rcmds = dict(rout)
     assert 1210 in rcmds and 27 in rcmds and 1208 in rcmds and 11 in rcmds
     rdec = proto24.decode("TakeIslandStorySweepRewardRsp", rcmds[1210])

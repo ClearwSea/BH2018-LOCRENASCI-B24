@@ -227,11 +227,8 @@ def gm(mailbox, request):
         if action not in ('battle_state', 'battle_status'):
             candidate.setdefault('gm_nonces', []).append(nonce)
             account._validate(candidate, account.data)
-        old_state = account.data
-        if candidate != account.data:
-            if account.path is not None:
-                account._save(candidate)
-            account.data = candidate
+        # Publish before committing the nonce. If mailbox I/O fails, no
+        # compensating save is needed even when the disk is also unavailable.
         try:
             active = _active(candidate.get('stage_runtime', {}))
             if action == 'battle_open':
@@ -241,10 +238,17 @@ def gm(mailbox, request):
                 publish_settings(candidate, ctx)
             elif action == 'battle_fill_sp':
                 _write(ctx, 'battle-sp', f"{active['token']} {active['sp_revision']}")
+            if candidate != account.data:
+                if account.path is not None:
+                    account._save(candidate)
+                account.data = candidate
         except OSError:
-            if account.path is not None:
-                account._save(old_state)
-            account.data = old_state
+            if action == 'battle_open':
+                _clear(ctx, ('battle-open',))
+            elif action == 'battle_fill_sp':
+                _clear(ctx, ('battle-sp',))
+            elif action in ('battle_set', 'battle_reset'):
+                publish_settings(account.data, ctx)
             raise
         return {'nonce': nonce, 'ok': True, 'battle': status(candidate, ctx)}
 
@@ -318,6 +322,5 @@ def sync_after_stage(account, ctx, cmd, packets, previous):
     active = _active(account.data.get('stage_runtime', {}))
     if cmd == 43 and active and packets[0][1].startswith(b'\x08\x00'):
         _clear(ctx, ('battle-open',))
-        publish_settings(account.data, ctx)
     elif cmd == 45 and _active(previous.get('stage_runtime', {})) and active is None:
         _clear(ctx, ('battle-open', *SETTINGS_FILES))

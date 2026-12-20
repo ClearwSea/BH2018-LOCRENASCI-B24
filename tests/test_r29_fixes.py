@@ -83,16 +83,19 @@ class TestR29Fixes(unittest.TestCase):
         res201 = reg[857](state, proto24.encode("GrandKeyBreachReq", {"key_id": 201}), ctx)
         self.assertEqual(proto24.decode("GrandKeyBreachRsp", dict(res201)[858])["breach_level"], 0)
 
-        # Activate gene-limit skill (859 -> 607 before 860)
-        skill_blob = proto24.encode("GrandKeySkill", {"key_id": 201, "skill_id": 20101, "last_time": 3600})
+        self.assertNotEqual(proto24.decode("GrandKeyBreachRsp",dict(res201)[858])["retcode"],0)
+        # Only the active skill at level 3 consumes a skill material.
+        state["material_list"] = [{"id":7244,"num":50}]
+        next(r for r in state["grand_keys"] if r["id"]==201)["level"] = 3
+        skill_blob = proto24.encode("GrandKeySkill", {"key_id": 201, "skill_id": 20103, "last_time": 3600})
         res = reg[859](state, proto24.encode("GrandKeyActivateSkillReq", {"key_list": [skill_blob]}), ctx)
-        self.assertEqual([c for c, _ in res], [607, 860])
+        self.assertEqual([c for c, _ in res], [27, 607, 860])
         snap2 = proto24.decode("GetGrandKeyRsp", dict(res)[607])
         k201 = next(proto24.decode("GrandKey", b) for b in snap2["key_list"] if proto24.decode("GrandKey", b)["id"] == 201)
         self.assertGreater(k201["end_time"], 0)
-        self.assertEqual(k201["activate_level"], 2)
+        self.assertEqual(k201["activate_level"], 3)
         sk201 = proto24.decode("GrandKeySkill", k201["skill"])
-        self.assertEqual(sk201["skill_id"], 20101)
+        self.assertEqual(sk201["skill_id"], 20103)
 
         # Reset 201 (855 -> 856 + 607)
         res = reg[855](state, proto24.encode("GrandKeyResetReq", {"key_id_list": [201]}), ctx)

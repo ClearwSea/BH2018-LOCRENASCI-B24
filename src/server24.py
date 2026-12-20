@@ -48,8 +48,86 @@ def account_uid(state):
     return uid
 
 
+# Histories are append-only in the handlers. Copy their containers, but avoid
+# walking every historical receipt on each unrelated packet.
+_HISTORY = (('stage_runtime', 'settlements', list), ('gacha_runtime', 'history', list),
+            ('local_recharge_runtime', 'orders', dict), (None, 'gm_nonces', list))
+_HISTORY_LIMIT = 32 * 1024 * 1024
+
+
+def _storage_view(state):
+    import base64, zlib
+    view = state.copy()
+    for parent, key, kind in _HISTORY:
+        group = state.get(parent) if parent else state
+        rows = group.get(key) if isinstance(group, dict) else None
+        if not isinstance(rows, kind) or len(rows) < 256:
+            continue
+        raw = json.dumps(rows, separators=(',', ':'), ensure_ascii=False).encode()
+        if len(raw) > _HISTORY_LIMIT:
+            continue
+        packed = base64.b64encode(zlib.compress(raw, 1)).decode('ascii')
+        if len(packed) + 64 < len(raw):
+            if parent:
+                view[parent] = group.copy()
+            (view[parent] if parent else view)[key] = {'_b24_z1': packed}
+    return view
+
+
+def _restore_history(state):
+    import base64, zlib
+    for parent, key, kind in _HISTORY:
+        group = state.get(parent) if parent else state
+        value = group.get(key) if isinstance(group, dict) else None
+        if not isinstance(value, dict) or '_b24_z1' not in value:
+            continue
+        if len(value) != 1:
+            raise ValueError('Mixed history formats')
+        decoder = zlib.decompressobj()
+        try:
+            raw = decoder.decompress(base64.b64decode(value['_b24_z1'], validate=True), _HISTORY_LIMIT + 1)
+        except (TypeError, zlib.error) as error:
+            raise ValueError('Invalid history encoding') from error
+        if len(raw) > _HISTORY_LIMIT or not decoder.eof or decoder.unused_data:
+            raise ValueError('Invalid packed history')
+        rows = json.loads(raw)
+        if not isinstance(rows, kind):
+            raise ValueError('Invalid history type')
+        group[key] = rows
+
+
+_SCALARS = (str, int, float, bool, type(None))
+
+
+def _copy_tree(value):
+    # Account values are JSON trees. Avoid deepcopy's dispatch and memo work
+    # for scalar fields and flat equipment rows.
+    if type(value) is dict:
+        return {k: v if type(v) in _SCALARS else _copy_tree(v) for k, v in value.items()}
+    if type(value) is list:
+        return [_copy_tree(v) for v in value]
+    return value if type(value) in _SCALARS else deepcopy(value)
+
+
+def _candidate(state):
+    work = state.copy()
+    skips = []
+    for parent, key, kind in _HISTORY:
+        group = state.get(parent) if parent else state
+        if isinstance(group, dict) and isinstance(group.get(key), kind):
+            if parent:
+                work[parent] = group.copy()
+            del (work[parent] if parent else work)[key]
+            skips.append((parent, key, group[key]))
+    result = _copy_tree(work)
+    for parent, key, rows in skips:
+        (result[parent] if parent else result)[key] = rows.copy()
+    return result
+
+
 def normalize_account(state):
     """Apply local limits and add fields absent from legacy schema-1 saves."""
+    _restore_history(state)
     state['uid'] = account_uid(state)
     # Older guided presets kept the flag even after the opening or stage 1-1.
     if state.get('is_first_login') and (40001 in state['guide_id_list'] or any(
@@ -235,7 +313,7 @@ class AccountState:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=self.path.parent,
                                              prefix=self.path.name + ".", delete=False) as file:
                 temporary = Path(file.name)
-                serialized = json.dumps(state, ensure_ascii=False, separators=(",", ":")) + "\n"
+                serialized = json.dumps(_storage_view(state), ensure_ascii=False, separators=(",", ":")) + "\n"
                 file.write(serialized)
                 file.flush()
                 os.fsync(file.fileno())
@@ -251,7 +329,7 @@ class AccountState:
         with self.lock:
             ctx = business_clock24.request_context(ctx)
             previous = self.data
-            candidate = deepcopy(self.data)
+            candidate = _candidate(self.data)
             # Keep equipment snapshots readable even if storage is unavailable.
             if cmd != 26:
                 business_clock24.recover_stamina(candidate, ctx, start_overflow=cmd == 701)
@@ -292,11 +370,38 @@ class AccountState:
                         if kind:
                             record_growth_event(candidate, kind, business_clock24.today(ctx))
                     packets += mission_data(candidate, b'', ctx)
+            if candidate['main'].get('level', 0) > previous['main'].get('level', 0) and ctx.get('activity_rows'):
+                from modules24.progress24 import rollover
+                rollover(candidate, ctx)
             if candidate != self.data:
-                self._validate(candidate, self.data if cmd == 123 else None)
+                self._validate(candidate, previous)
+                if cmd == 43 and 'battle_lab_mailbox' in ctx:
+                    from modules24 import battle_lab24
+                    if battle_lab24._active(candidate.get('stage_runtime', {})):
+                        battle_lab24.publish_settings(candidate, ctx)
                 if self.path is not None:
                     self._save(candidate)
                 self.data = candidate
+            if cmd == 251 and ctx.get('reward_notice') and any(
+                    number == 252 and body.startswith(b'\x08\x04') for number, body in packets):
+                try:
+                    ctx['reward_notice']('奖励已达上限，道具未消耗')
+                except Exception:
+                    logging.exception('Inventory limit notice unavailable')
+            if ctx.get('reward_notice') and previous.get('signin_pending') != self.data.get('signin_pending'):
+                def total(data):
+                    pending = data.get('signin_pending',{})
+                    return sum(i[2] for i in pending.get('items',())),pending.get('scoin',0)
+                old, new = total(previous), total(self.data)
+                gain, gold = new[0]-old[0], new[1]-old[1]
+                if gain or gold:
+                    amount = '、'.join(x for x in (f'物品×{abs(gain)}' if gain else '',
+                                                   f'金币×{abs(gold)}' if gold else '') if x)
+                    try:
+                        ctx['reward_notice']((f'库存已满，{amount}已暂存，腾出空间后重登补发'
+                                              if gain>0 or gold>0 else f'已补发暂存奖励，{amount}'))
+                    except Exception:
+                        logging.exception('Reward notice unavailable after commit')
             if cmd in (43, 45) and 'battle_lab_mailbox' in ctx:
                 from modules24.battle_lab24 import sync_after_stage
                 try:

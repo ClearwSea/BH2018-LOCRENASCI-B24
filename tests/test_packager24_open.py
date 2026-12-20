@@ -13,6 +13,16 @@ import client_patches24
 
 
 class OpenPackager24Tests(unittest.TestCase):
+    def test_mp4_rejects_fake_track_and_truncated_box(self):
+        from packager24.media import _mp4_tracks
+        def box(tag, data):
+            return (len(data)+8).to_bytes(4,'big')+tag+data
+        head = box(b'ftyp',b'isom0000')+box(b'mdat',b'A'*1024)
+        bogus = head+box(b'moov',box(b'free',b'vide soun'))
+        self.assertEqual(_mp4_tracks(bogus),set())
+        with self.assertRaises(ValueError):
+            _mp4_tracks(bogus[:-1])
+
     def test_unity_expansion_matches_installed_obb_tail(self):
         import hashlib
         from packager24.stigmata_art import unity_settings
@@ -188,7 +198,7 @@ class OpenPackager24Tests(unittest.TestCase):
         )
         after = int(time.time())
         raw_items = rsp["bulletin_list"]
-        self.assertEqual(len(raw_items), 18)
+        self.assertEqual(len(raw_items), 20)
         parsed = []
         for raw in raw_items:
             row = {}
@@ -197,13 +207,13 @@ class OpenPackager24Tests(unittest.TestCase):
                 row[name] = val.decode("utf-8") if wire == 2 else val
             parsed.append(row)
         tab0 = [r for r in parsed if r.get("type") == 0]
-        self.assertEqual(len(tab0), 8)
+        self.assertEqual(len(tab0), 9)
         guide = next(r for r in tab0 if r["title_button"] == "V2.4离线版说明")
-        update = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.6")
+        update = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.7")
         approved = update["content"]
         # Pin the approved text without requiring local release drafts in the main ZIP.
         self.assertEqual(hashlib.sha256(approved.encode()).hexdigest(),
-                         "4cd2f7350bd9e001348bbf4c1a374eea7b6d56f6bc2cf98784bc038427981890")
+                         "078fee1764270d4192816c19c97c3aecfb1596b3108a1ced6f0e802c5a13d344")
         v025 = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.5")
         self.assertIn("该公告面向V0.2.5", v025["content"])
         v023 = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.3")
@@ -219,11 +229,11 @@ class OpenPackager24Tests(unittest.TestCase):
         tree = ET.fromstring("<body>" + rich + "</body>")
         self.assertEqual({tag.tag for tag in tree.iter()}, {"body", "color", "b"})
         self.assertEqual({tag.get("value") for tag in tree.iter("color")}, {"#FF4040FF", "#00C3FFFF"})
-        self.assertEqual(len(tree.findall("b")), 7)
+        self.assertEqual(len(tree.findall("b")), 6)
         self.assertIn("Android版本", update["content"])
         self.assertNotIn("V0.2.4", str(tab0))
-        heading = r"(?m)^[1-7]\.\u00a0<color=#FF4040FF>[^<]+</color><b>[^<]+</b>，$"
-        self.assertEqual(len(re.findall(heading, update["content"])), 7)
+        heading = r"(?m)^[1-6]\.\u00a0<color=#FF4040FF>[^<]+</color><b>[^<]+</b>，$"
+        self.assertEqual(len(re.findall(heading, update["content"])), 6)
         previous = next(r for r in tab0 if r["title_button"] == "更新公告V0.2.0")
         self.assertIn("该公告面向V0.2.0", previous["content"])
         self.assertIn("补齐部分材料名称，可使用材料原名或编号搜索。", v023["content"])
@@ -233,16 +243,17 @@ class OpenPackager24Tests(unittest.TestCase):
         self.assertGreater(guide["weight"], update["weight"])
         self.assertGreater(update["weight"], update_v011["weight"])
         self.assertIn("详见左侧更新公告", guide["content"])
-        self.assertIn("<color=#FF4040FF>当前版本为V0.2.6</color>", update["content"])
+        self.assertIn("<color=#FF4040FF>当前版本为V0.2.7</color>", update["content"])
         self.assertIn("<color=#FF4040FF>该公告面向V0.1.2</color>", old["content"])
         self.assertIn("圣痕词缀洗炼异常", old["content"])
         self.assertEqual(len({r["id"] for r in parsed}), len(parsed))
         for kind in (0, 1):
             rows = [r for r in parsed if r["type"] == kind]
-            self.assertEqual([r["weight"] for r in rows], [1000, 106, 105, 104, 103, 102, 101, 100])
-            self.assertEqual([r["id"] for r in rows], [v + kind for v in (201801, 201871, 201861, 201851, 201841, 201831, 201821, 201811)])
-            self.assertEqual(rows[2]["content"], v025["content"])
-            self.assertEqual(bulletin24.response({"type": 2, "bulletin_id_list": [201871 + kind]})["bulletin_list"][0].count(approved.encode()), 1)
+            self.assertEqual([r["weight"] for r in rows], [1000, 107, 106, 105, 104, 103, 102, 101, 100])
+            self.assertEqual([r["id"] for r in rows], [v + kind for v in (201801, 201881, 201871, 201861, 201851, 201841, 201831, 201821, 201811)])
+            self.assertIn("该公告面向V0.2.6", rows[2]["content"])
+            self.assertEqual(rows[3]["content"], v025["content"])
+            self.assertEqual(bulletin24.response({"type": 2, "bulletin_id_list": [201881 + kind]})["bulletin_list"][0].count(approved.encode()), 1)
             self.assertEqual(rows[1]["content"], update["content"])
             self.assertEqual(sum("当前版本为" in r["content"] for r in rows), 1)
             for label in ("本次修复与改进", "温馨提示", "更新提示", "问题反馈"):

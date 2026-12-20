@@ -187,11 +187,18 @@ def base(state,current,ctx):
     if not due:
         return 2,b'',[]
     body = u(2,due[-1][0])
+    snapshots = {}
+    special = []
     for floor,rid in due:
-        wire,sync = economy._grant(state,ctx['resolve_reward'](rid),ctx)
+        wire,updates = economy._grant(state,ctx['resolve_reward'](rid),ctx)
+        for packet in updates:
+            if packet[0] in (11,25,27):
+                snapshots[packet[0]] = packet
+            else:
+                special.append(packet)
         body += msg(3,wire)+u(4,rid)
     current['reward_progress'] = due[-1][0]
-    return 0,body,sync
+    return 0,body,list(snapshots.values())+special
 
 
 def dispatch(state,raw,ctx,cmd,automatic=False):

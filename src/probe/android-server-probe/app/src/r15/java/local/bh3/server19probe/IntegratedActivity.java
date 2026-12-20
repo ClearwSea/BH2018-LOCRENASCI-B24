@@ -110,7 +110,7 @@ public class IntegratedActivity extends Activity {
         if (!ready || busy || blocked || store == null) return;
         if (!store.account().isFile()) { choose(19); return; }
         new AlertDialog.Builder(this).setTitle("更换存档")
-            .setMessage("选择新存档后，点击开始游戏将覆盖当前已导入的存档。建议先导出当前存档，保存到指定位置。")
+            .setMessage("选择新存档后，点击开始游戏将覆盖当前已导入的存档。切换前会自动备份当前存档，最多保留最近 20 份新版自动备份。")
             .setNeutralButton("导出当前存档", (dialog, which) -> requestExport())
             .setNegativeButton("取消", null)
             .setPositiveButton("继续选择", (dialog, which) -> choose(19)).show();
@@ -263,7 +263,7 @@ public class IntegratedActivity extends Activity {
         };
         shutdownConnection=request;
         if(!bindService(new Intent(this, local.bh3.r15.ServerService.class),request,0)) {
-            unbindService(request); shutdownConnection=null; busy=false; controls();
+            shutdownConnection=null; busy=false; controls();
             continuation.run();
         }
     }
@@ -482,7 +482,7 @@ public class IntegratedActivity extends Activity {
                     throw new IOException("存档已改变，请重新检查");
                 DamageMode.apply(this, selected.optBoolean("damage_boost", true) ? 20 : 1);
                 boolean importing = store.pendingSave();
-                store.commitPendingSave(false, backupRoot());
+                store.commitPendingSave(true, backupRoot());
                 if (migrate) {
                     if (backup) store.backupCompat(backupRoot(), expectedHash);
                     python().getModule("editor_entry24").callAttr("migrate_formal_save",

@@ -134,6 +134,8 @@ def apply(account, catalog, operation, grant_reward=None, nonce=None, *, draft=F
         elif op == 'resources':
             values = operation.get('values')
             if not isinstance(values,dict) or not values or set(values) - {'scoin','hcoin','stamina','skill_point','mcoin','friends_point'}: raise ValueError('invalid resources')
+            from modules24.business_clock24 import validate_editor_resources
+            validate_editor_resources({k:uint(v) for k,v in values.items()})
             for key, value in values.items():
                 value = uint(value)
                 state['main'][key] = clamp_scoin(value) if key == 'scoin' else value
@@ -159,31 +161,37 @@ def apply(account, catalog, operation, grant_reward=None, nonce=None, *, draft=F
         else: raise ValueError('unsupported editor operation')
         if not validate_loadouts:
             return {'state': state, 'packets': []}
-        avatars, levels = rows('avatardata', 'avatarID'), rows('avatarleveldata', 'level')
-        inventory = {x['unique_id']: (kind, x) for kind, key in (('weapon','weapon_list'), ('stigmata','stigmata_list')) for x in state[key]}
-        used = set()
-        for a in state['avatar_list']:
-            meta = avatars.get(a['avatar_id']); level = levels.get(a['level'])
-            if not meta or not level: raise ValueError('missing avatar metadata')
-            cost = 0
-            for slot, field in SLOTS.items():
-                uid = a.get(field,0)
-                if not uid: continue
-                if uid in used or uid not in inventory: raise ValueError('duplicate or missing equipped item')
-                used.add(uid); kind,item = inventory[uid]
-                data = (weapons if kind == 'weapon' else stigmata).get(item['id'])
-                if not data: raise ValueError('unknown equipped item')
-                valid = kind == 'weapon' and int(data['baseType']) in [int(x) for x in meta['weaponBaseTypeList'].split(',') if x] if slot == 1 else kind == 'stigmata' and int(data['baseType']) == slot-1
-                if not valid or not 1 <= item['level'] <= int(data['maxLv']): raise ValueError('incompatible equipped item')
-                if slot != 1 and not item.get('is_affix_identify', True): raise ValueError('unidentified stigmata')
-                cost += int(data['cost'])
-            if cost > int(level['cost']): raise ValueError('equipment load exceeded')
+        if op in equipment_ops:
+            avatars, levels = rows('avatardata', 'avatarID'), rows('avatarleveldata', 'level')
+            inventory = {x['unique_id']: (kind, x) for kind, key in (('weapon','weapon_list'), ('stigmata','stigmata_list')) for x in state[key]}
+            used = set()
+            for a in state['avatar_list']:
+                meta = avatars.get(a['avatar_id']); level = levels.get(a['level'])
+                if not meta or not level: raise ValueError('missing avatar metadata')
+                cost = 0
+                for slot, field in SLOTS.items():
+                    uid = a.get(field,0)
+                    if not uid: continue
+                    if uid in used or uid not in inventory: raise ValueError('duplicate or missing equipped item')
+                    used.add(uid); kind,item = inventory[uid]
+                    data = (weapons if kind == 'weapon' else stigmata).get(item['id'])
+                    if not data: raise ValueError('unknown equipped item')
+                    valid = kind == 'weapon' and int(data['baseType']) in [int(x) for x in meta['weaponBaseTypeList'].split(',') if x] if slot == 1 else kind == 'stigmata' and int(data['baseType']) == slot-1
+                    if not valid or not 1 <= item['level'] <= int(data['maxLv']): raise ValueError('incompatible equipped item')
+                    if slot != 1 and not item.get('is_affix_identify', True): raise ValueError('unidentified stigmata')
+                    cost += int(data['cost'])
+                if cost > int(level['cost']): raise ValueError('equipment load exceeded')
         if draft:
             return {'state': state, 'packets': []}
         if nonce is not None:
             state.setdefault('gm_nonces', []).append(nonce)
-        account._validate(state)
-        packets = [(11, encode('GetMainDataRsp', {'retcode':0, **state['main']})), (25, _snapshot(state))] + equipment_snapshot(state,b'',{})
-        if account.path is not None: account._save(state)
-        account.data = state
-        return {'state':deepcopy(state), 'packets':packets}
+        return commit(account, state)
+
+
+def commit(account, state):
+    # Called under the account lock after all operations succeeded.
+    account._validate(state)
+    packets = [(11, encode('GetMainDataRsp', {'retcode':0, **state['main'], 'is_all':True})), (25, _snapshot(state))] + equipment_snapshot(state,b'',{})
+    if account.path is not None: account._save(state)
+    account.data = state
+    return {'state':deepcopy(state), 'packets':packets}

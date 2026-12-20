@@ -297,6 +297,21 @@ class GameServer(socketserver.ThreadingTCPServer):
 def create_game(port, accounts, module_context=None):
     if (module_context or {}).get('stage_config'):
         battle_stage.recover_interrupted_stage(accounts.state)
+        # Convert legacy sweep balances before either inventory or avatar snapshots.
+        account = accounts.state
+        with account.lock:
+            if account.data.get('endless_runtime',{}).get('active') or any(row['id'] in island24.SWEEP_FRAGMENTS for row in account.data.get('material_list', ())):
+                from copy import deepcopy
+                candidate = deepcopy(account.data)
+                island24.migrate_sweep_fragments(candidate, module_context)
+                # A new process cannot resume the previous Unity battle.
+                if candidate.get('endless_runtime',{}).get('active'):
+                    candidate['endless_runtime']['active'] = None
+                if candidate != account.data:
+                    account._validate(candidate)
+                    if account.path is not None:
+                        account._save(candidate)
+                    account.data = candidate
     server = GameServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
     server.accounts = accounts

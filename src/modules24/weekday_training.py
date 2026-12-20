@@ -71,7 +71,7 @@ def _clock(ctx):
 
 def _runtime(state, day, mutate=False):
     saved = state.get('weekday_training', {})
-    if saved.get('day') != day:
+    if not saved.get('day') or saved['day'] < day:
         saved = {'day': day, 'wins': {}, 'opened': {}, 'exchanges': {}}
         if mutate:
             state['weekday_training'] = saved

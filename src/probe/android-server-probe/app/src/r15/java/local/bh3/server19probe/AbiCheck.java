@@ -50,6 +50,7 @@ final class AbiCheck {
         boolean arm = abis.contains(ARM) || abis.contains("arm64-v8a");
         if (X86.equals(target)) {
             if (!x86 && arm) return Result.WRONG_X86;
+            if (x86 && !abis.contains(X86) && !tango) return Result.NO_32;
             return abis.contains(X86) && !process64 ? Result.OK : Result.UNKNOWN;
         }
         if (!ARM.equals(target)) return Result.BAD_PACKAGE;

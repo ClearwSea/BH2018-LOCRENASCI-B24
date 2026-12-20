@@ -20,7 +20,7 @@ class Round30FixesTest(unittest.TestCase):
     def test_grand_key_level_up_rejects_missing_materials_without_partial_deduction(self):
         state = {
             "main": {"scoin": 100000},
-            "weapon_list": [{"id": 29004, "unique_id": 1}, {"id": 20704, "unique_id": 2}],
+            "weapon_list": [{"id": 29004, "unique_id": 1, "level": 50}, {"id": 20704, "unique_id": 2}],
             "material_list": [{"id": 5560, "num": 140}],
             "grand_keys": [{
                 "id": 203, "level": 4, "unlock_level": 1, "breach_level": 1,
@@ -38,7 +38,7 @@ class Round30FixesTest(unittest.TestCase):
         costs = island_data24.GRAND_KEY_LEVEL_COST[(203, 4)]
         state = {
             "main": {"scoin": 100000},
-            "weapon_list": [{"id": 29004, "unique_id": 1}, {"id": 20704, "unique_id": 2}],
+            "weapon_list": [{"id": 29004, "unique_id": 1, "level": 50}, {"id": 20704, "unique_id": 2}],
             "material_list": [{"id": mid, "num": need + 5} for mid, need in costs],
             "grand_keys": [{
                 "id": 203, "level": 4, "unlock_level": 1, "breach_level": 1,
@@ -56,7 +56,7 @@ class Round30FixesTest(unittest.TestCase):
         sid = next(iter(island_data24.GRAND_KEY_SKILL_COST))
         state = {
             "main": {"scoin": 100000},
-            "weapon_list": [{"id": 29004, "unique_id": 1}],
+            "weapon_list": [{"id": 29004, "unique_id": 1, "level": 50}],
             "material_list": [],
             "grand_keys": [{
                 "id": 203, "level": 4, "unlock_level": 1, "breach_level": 1,

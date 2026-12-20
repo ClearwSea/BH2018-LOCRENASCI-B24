@@ -73,7 +73,10 @@ def record_clear(state,ctx,active,cfg,fields):
             continue
         rid = int(r['EnhanceReward'])
         if rid and set(ids(r['stageIdList']))<=stages(state).keys():
-            reward,_ = ctx['grant_reward_no_sync'](state,ctx['resolve_reward'](rid))
+            from modules24.native_missions import split_inventory_reward, defer_inventory
+            actual, pending, excess = split_inventory_reward(state, ctx['resolve_reward'](rid), ctx)
+            reward,_ = ctx['grant_reward_no_sync'](state, actual)
+            defer_inventory(state, pending, excess)
             story.setdefault('enhanced_acts',[]).append(aid)
             return reward
 
@@ -376,16 +379,25 @@ def bind(state,ctx,mode):
     current = story.get('mode',0)
     if mode==current:
         return [],u(2,0)+u(3,mode)
-    slots = gear.SLOTS
     sets = story.setdefault('sets',{})
-    source = {str(a['avatar_id']):[a.get(k,0) for k in slots.values()] for a in state['avatar_list']
+    source = {str(a['avatar_id']):[a.get(k,0) for k in gear.SLOTS.values()] for a in state['avatar_list']
               if a.get('star') and a.get('weapon_unique_id')}
     sets[str(current)] = source
     target = sets.get(str(mode),source)
+    # Old saves may point at gear sold before inactive sets were protected.
+    # Clear missing stigmata, keep the current weapon when the old one is gone.
+    weapons = {r['unique_id'] for r in state['weapon_list']}
+    stigmata = {r['unique_id'] for r in state['stigmata_list']}
+    for aid,slots in target.items():
+        if aid not in source or len(slots)!=4:
+            continue
+        if slots[0] not in weapons:
+            slots[0] = source[aid][0]
+        slots[1:] = [i if i in stigmata else 0 for i in slots[1:]]
     changed = {aid:items for aid,items in target.items() if aid in source and items!=source[aid]}
     for a in state['avatar_list']:
         if str(a['avatar_id']) in changed:
-            for key in slots.values():
+            for key in gear.SLOTS.values():
                 a[key] = 0
     for aid,items in changed.items():
         for slot,uid in enumerate(items,1):
@@ -450,20 +462,24 @@ def rollover(state,ctx):
     today = date.fromisoformat(weekday._clock(ctx)[1])
     runtime = state.get('weekday_training',{})
     if runtime.get('day')==today.isoformat():
+        runtime['level'] = max(runtime.get('level', 0), state['main']['level'])
         return
     if runtime.get('day'):
         prior = date.fromisoformat(runtime['day'])
         if today<prior:
-            raise ValueError('weekday clock moved backwards')
+            return  # Never refund the same day twice.
         # Only the last recorded day and naturally open, free attempts count.
         amount = Decimal(0)
         for i,act in ctx['weekday_catalog']['activities'].items():
             row = ctx['activity_rows'].get(i)
             if (row and act['coin_id']==7034 and prior.isoweekday() in act['days'] and
-                    runtime.get('level',0)>=act['min_level'] and row['activityCoinEnable']=='1'):
+                    runtime.get('level',state['main']['level'])>=act['min_level'] and row['activityCoinEnable']=='1'):
                 unused = max(0,act['max_times']-runtime.get('wins',{}).get(str(i),0))
                 amount += unused*Decimal(row['activityCoinReturn'])
+        amount += Decimal(runtime.get('refund_fraction', '0'))
         state['weekday_refund'] = state.get('weekday_refund',0)+int(amount)
+        if amount != int(amount):
+            weekday._runtime(state,today.isoformat(),True)['refund_fraction'] = str(amount-int(amount))
     weekday._runtime(state,today.isoformat(),True)['level'] = state['main']['level']
 
 

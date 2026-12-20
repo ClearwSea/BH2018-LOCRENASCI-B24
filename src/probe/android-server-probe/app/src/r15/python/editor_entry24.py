@@ -148,6 +148,8 @@ def _apply(account_json, operation_json):
             allowed = {'level','scoin','hcoin','stamina','skill_point','skill_point_limit','friends_point','mcoin','equipment_size_limit'}
             values = {k:uint(v) for k,v in op.items() if k != 'op'}
             if not values or set(values)-allowed: raise ValueError('舰长参数无效')
+            from modules24.business_clock24 import validate_editor_resources
+            validate_editor_resources({k:v for k,v in values.items() if state['main'].get(k) != v})
             if 'level' in values and not any(_available(r) and int(r['level'])==values['level'] for r in CATALOG['playerleveldata']): raise ValueError('舰长等级无效')
             floor = minimum_equipment_capacity(values.get('level', state['main']['level']),
                                                len(state['weapon_list']) + len(state['stigmata_list']))
@@ -157,6 +159,10 @@ def _apply(account_json, operation_json):
                 values['equipment_size_limit'] = max(floor, state['main']['equipment_size_limit'])
             if 'scoin' in values:
                 values['scoin'] = clamp_scoin(values['scoin'])
+            if 'stamina' in values and values['stamina'] != state['main'].get('stamina'):
+                state.pop('stamina_next_at', None)
+                state.pop('dorm_overflow_at', None)
+                state['main']['stamina_recover_left_time'] = 0
             state['main'].update(values)
             if 'hcoin' in values:
                 state['main']['pay_hcoin']=0; state['main']['free_hcoin']=values['hcoin']
@@ -220,7 +226,7 @@ def _apply(account_json, operation_json):
             mapped['slot'] = mapped.get('slot', 1)
         if name == 'equipment_add' and mapped.get('maxed'):
             table = CATALOG['weapondata' if mapped.get('kind') == 'weapon' else 'stigmatadata']
-            row = next((r for r in table if int(r['ID']) == mapped['id']), None)
+            row = next((r for r in table if _available(r) and int(r['ID']) == mapped['id']), None)
             if row is None: raise ValueError('装备不在 2.4 目录中')
             mapped['level'] = int(row['maxLv'])
         for field in ('maxed','new_slot_ref'): mapped.pop(field, None)
@@ -266,6 +272,11 @@ def _edit_progress(state, op):
         row = next((r for r in state['cabin_list'] if r['type'] == kind), None)
         if kind not in (3, 4, 5) or row is None or level < row['level'] or grade < row['extend_grade']:
             raise ValueError('舱室参数无效')
+        cap = next((int(r['cabinLevelMax']) for r in CATALOG['cabinextendgradedata']
+                    if _available(r) and int(r['cabinType']) == kind and int(r['extendGrade']) == grade), 0)
+        if not 1 <= level <= cap or not any(_available(r) and int(r['cabinType']) == kind and
+                int(r['level']) == level for r in CATALOG['cabinleveldata']):
+            raise ValueError('舱室等级超出当前扩建上限')
         row.update(level=level, extend_grade=grade)
         return
     if op['op'] == 'dorm_facility':
@@ -311,6 +322,8 @@ def _edit_progress(state, op):
         previous_cycle = int(story['Cycle']) - 1
         if previous_cycle in cycles:
             dependencies.append(int(cycles[previous_cycle]['endstory']))
+        if any(i not in stories or i == identity for i in dependencies):
+            raise ValueError('樱色轮回前置任务缺失或循环')
         pending.extend(i for i in dependencies if i not in done)
         done.update(dependencies)
     # Keep independent side stories whose prerequisites still exist after rewinding.
@@ -335,6 +348,17 @@ def _complete_stages(state, operation, available):
     if not isinstance(ids, list) or not ids or any(type(i) is not int or i <= 0 for i in ids):
         raise ValueError('关卡参数无效')
     wanted = set(ids)
+    if operation['op'] == 'story_unlock':
+        stages = {int(r['levelId']): r for table, _ in _STAGE_TABLES for r in CATALOG[table] if available(r)}
+        pending = list(wanted)
+        while pending:
+            row = stages.get(pending.pop())
+            if not row:
+                raise ValueError('未找到关卡或前置关卡')
+            for pre in (int(x) for x in row.get('preLevelID','').split(',') if x):
+                if pre and pre not in wanted:
+                    pending.append(pre)
+                    wanted.add(pre)
     metadata = {}
     main_changed = False
     for table, kind in _STAGE_TABLES:
@@ -361,7 +385,7 @@ def _complete_stages(state, operation, available):
             row.update(target)
             changed += 1
             main_changed |= kind == 'main'
-    if main_changed and operation['op'] == 'story_max_stars' and _STAGE is not None:
+    if main_changed and _STAGE is not None:
         from modules24.native_missions import sync_completed_story_missions
         sync_completed_story_missions(state, _mission_catalog(_STAGE))
     return changed
@@ -387,7 +411,8 @@ def save(context, account_json, backup_dir, expected_hash):
 
 
 def validate_for_save(account_json):
-    return json.dumps(_validated(account_json), ensure_ascii=False)
+    from server24 import _storage_view
+    return json.dumps(_storage_view(_validated(account_json)), ensure_ascii=False, separators=(',', ':'))
 
 
 def migrate_formal_save(files_dir, expected_hash):

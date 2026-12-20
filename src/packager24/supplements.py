@@ -45,17 +45,23 @@ class SupplementsBundle:
     def __exit__(self, *_):
         self.close()
 
+    def _local(self, rel):
+        path = (self.path / rel).resolve()
+        if not path.is_relative_to(self.path.resolve()):
+            raise ValueError('补充包文件超出目录')
+        return path
+
     def _raw_exists(self, relpath: str) -> bool:
         rel = relpath.replace("\\", "/")
         if self._zip is not None:
             return rel in self._zip.namelist()
-        return (self.path / rel).is_file()
+        return self._local(rel).is_file()
 
     def _raw_read_bytes(self, relpath: str) -> bytes:
         rel = relpath.replace("\\", "/")
         if self._zip is not None:
             return self._zip.read(rel)
-        return (self.path / rel).read_bytes()
+        return self._local(rel).read_bytes()
 
     def exists(self, relpath: str) -> bool:
         rel = relpath.replace("\\", "/")
@@ -83,6 +89,9 @@ class SupplementsBundle:
         by_path = {}
         for row in files:
             rel = row["path"]
+            if not isinstance(rel, str) or any(c in rel for c in (chr(92), ':')) or any(
+                    part in ('', '.', '..') for part in rel.split('/')):
+                raise ValueError('补充包清单路径无效')
             if rel in by_path:
                 raise ValueError(f"supplements.json 存在重复路径：{rel}")
             by_path[rel] = row

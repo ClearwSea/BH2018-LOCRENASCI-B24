@@ -533,7 +533,7 @@ def player_card_change(state, req_bytes, ctx):
     if config is not None and config not in (0,1,2): return [(583,_u(1,1))]
     if kind==4 and slots: return [(583,_u(1,1))]
     owned = ({a['avatar_id'] for a in state['avatar_list'] if a.get('star',0)} if kind==1 else
-             {m['id'] for m in state.get('medal_list',[])})
+             {m['id'] for m in state.get('medal_list',[]) if not m.get('end_time') or m['end_time']>business_clock24.timestamp(ctx)})
     if any(target and target not in owned for _,target in slots): return [(583,_u(1,1))]
     card=deepcopy(state['card'])
     if kind in (1,2):
@@ -678,7 +678,8 @@ def _exboss_state(state, ctx):
     choices = [row for row in configs.values() if int(row['LevelLimitMin']) <= level <= int(row['LevelLimitMax'])]
     if len(choices) != 1: raise ValueError('ExBoss level outside native groups')
     saved = state.get('exboss_runtime')
-    if saved and saved['begin'] > begin: raise ValueError('ExBoss clock moved backwards')
+    if saved and saved['begin'] > begin:
+        return saved
     if not saved or saved['begin'] != begin:
         if saved:
             state.setdefault('exboss_history', []).append(saved)
@@ -691,7 +692,7 @@ def _exboss_state(state, ctx):
                  'roots':list(roots), 'bosses':{str(root): {'boss_id':root, 'score':0, 'avatars':[],
                             'weapons':[], 'stigmata':[]} for root in roots}, 'active':None, 'score_rewards':[]}
         state['exboss_runtime'] = saved
-    if saved['day'] != day:
+    if saved['day'] < day:
         saved['day'], saved['enter_times'] = day, 0
     return saved
 
@@ -823,12 +824,26 @@ def _mail_wire(mail):
     return wire
 
 
+def _mail_index(state, now):
+    # Keep expired rows in the save. Both list and claim use the same cutoff.
+    rows = state.get('mail_list', [])
+    index = {(row['id'], row['type']): row for row in rows}
+    if len(index) != len(rows):
+        raise ValueError('duplicate mail key')
+    return {key: row for key, row in index.items()
+            if not row.get('expire_time') or row['expire_time'] > now}
+
+
+def _has_attachment(row):
+    reward = row.get('reward', {})
+    return reward.get('items') or any(reward.get(k, 0) for k in
+           ('scoin', 'hcoin', 'stamina', 'exp', 'skill_point', 'friends_point'))
+
+
 def mail_data(state, req_bytes, ctx):
     from modules24.economy_gacha import _u, _bytes
     if list(iter_fields(req_bytes)): raise ValueError('unexpected mail request fields')
-    rows = state.get('mail_list', [])
-    keys = [(row['id'], row['type']) for row in rows]
-    if len(keys) != len(set(keys)): raise ValueError('duplicate mail key')
+    rows = _mail_index(state, business_clock24.timestamp(ctx)).values()
     return [(85, _u(1, 0) + b''.join(_bytes(2, _mail_wire(row)) for row in rows) + _u(3, 1))]
 
 
@@ -843,26 +858,53 @@ def mail_attachment(state, req_bytes, ctx):
         values = {n:v for n,w,v in fields}
         if len(fields) != 2 or set(values) != {1, 2}: raise ValueError('incomplete mail key')
         requested.append((values[1], values[2]))
-    if not requested or len(set(requested)) != len(requested): return [(87, _u(1, 1))]
+    from modules24.native_missions import split_inventory_reward
+    from modules24.economy_gacha import InventoryFull
+    now = business_clock24.timestamp(ctx)
     work = deepcopy(state)
-    rows = work.get('mail_list', [])
-    keys = [(row['id'], row['type']) for row in rows]
-    if len(keys) != len(set(keys)): raise ValueError('duplicate mail key')
-    selected = [next((row for row in rows if (row['id'], row['type']) == key), None) for key in requested]
-    if any(row is None or row.get('claimed', False) for row in selected): return [(87, _u(1, 1))]
-    avatar_before = deepcopy(work.get('avatar_list', []))
-    for row in selected:
-        _grant(work, row['reward'], ctx)
+    index = _mail_index(work, now)
+    # SEA sends a zero-byte request for Collect All. Explicit requests remain
+    # atomic, including mixed lists with a stale or already redeemed key.
+    bulk = not req_bytes
+    available = {key: row for key, row in index.items()
+                 if not row.get('claimed') and _has_attachment(row)}
+    if bulk:
+        requested = list(available)
+    if (not requested or len(set(requested)) != len(requested)
+            or any(key not in available for key in requested)):
+        return [(87, _u(1, 1))]
+    extra = []
+    claimed = []
+    for key in requested:
+        row = available[key]
+        reward = dict(row['reward'], medal_now=now)
+        _, overflow, excess = split_inventory_reward(work, reward, ctx)
+        if overflow or excess:
+            if bulk:
+                continue
+            return [(87, _u(1, 1))]
+        try:
+            # Scalar-only mails need no per-mail equipment snapshot.
+            if not reward.get('items') and ctx.get('grant_reward_no_sync'):
+                ctx['grant_reward_no_sync'](work, reward)
+            else:
+                _, updates = _grant(work, reward, ctx)
+                extra.extend(p for p in updates if p[0] not in (11,25,27))
+        except InventoryFull:
+            return [(87, _u(1, 1))]
         row['claimed'] = True
+        claimed.append(key)
+    if not claimed:
+        return [(87, _u(1, 1))]
     from modules24.native_metadata import stage_sync
     sync = [packet for packet in stage_sync(work) if packet[0] in (11, 27)]
-    if work.get('avatar_list', []) != avatar_before:
+    if work.get('avatar_list', []) != state.get('avatar_list', []):
         from modules24.avatar_equip import _snapshot
         sync.insert(0, (25, _snapshot(work)))
-    result = _u(1, 0) + b''.join(_bytes(2, _mail_key(*key)) for key in requested)
+    result = _u(1, 0) + b''.join(_bytes(2, _mail_key(*key)) for key in claimed)
     snapshot = mail_data(work, b'', ctx)
     state.clear(); state.update(work)
-    return [(87, result)] + snapshot + sync
+    return [(87, result)] + snapshot + sync + extra
 
 def _signin_status(state, ctx):
     now = business_clock24.today(ctx, 'signin_today')
@@ -870,9 +912,6 @@ def _signin_status(state, ctx):
     if not isinstance(catalog, dict): raise ValueError('missing sign-in catalog')
     runtime = state.get('sign_in_runtime', {})
     current = (runtime.get('year', now.year), runtime.get('month', now.month))
-    tomorrow = now + timedelta(days=1)
-    if current > (tomorrow.year, tomorrow.month):
-        raise ValueError('sign-in clock moved backwards')
     signed = runtime.get('signed_days', 0) if current == (now.year, now.month) else 0
     if type(signed) is not int or signed < 0: raise ValueError('invalid sign-in state')
     available = sorted(day for (month, day) in catalog if month == now.month)

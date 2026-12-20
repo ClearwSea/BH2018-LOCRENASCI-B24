@@ -166,6 +166,7 @@ def frame(state,raw,ctx):
 
 
 def query(state,raw,ctx,cmd):
+    refresh = []
     if cmd==549:
         ids = decode('GetMedalDataReq',raw).get('medal_id_list',[])
         full = not ids or ids==[0]
@@ -173,6 +174,10 @@ def query(state,raw,ctx,cmd):
         active = {i:r for i,r in medals.items() if not r.get('end_time') or r['end_time']>clock.timestamp(ctx)}
         if state['main'].get('on_medal_id') in medals.keys()-active.keys():
             state['main']['on_medal_id'] = 0
+            refresh.append(_main_push(state))
+        card = state.get('card',{})
+        if 'medal_id_list' in card:
+            card['medal_id_list'] = [i if i in active else 0 for i in card['medal_id_list']]
         rows = [u(1,i)+u(2,r.get('end_time',0)) for i,r in active.items() if full or i in ids]
     else:
         if raw:
@@ -182,7 +187,7 @@ def query(state,raw,ctx,cmd):
             rows = [trial_blob(i,t) for i,t in trials(state,ctx).items()]
         else:
             rows = [u(1,i) for i in owned(state,'frame')]
-    return [(cmd+1,u(1,0)+b''.join(msg(2,row) for row in rows)+u(3,int(full)))]
+    return [(cmd+1,u(1,0)+b''.join(msg(2,row) for row in rows)+u(3,int(full)))] + refresh
 
 
 def wish_set(state,ctx):
@@ -229,6 +234,7 @@ def wish(state,raw,ctx):
     if kind!=3 or target not in ids or target in costs or sum(costs.values())!=int(r['equipNumNeed']):
         return 2
     worn = {a.get(slot) for a in state['avatar_list'] for slot in gear.SLOTS.values()}
+    worn.update(gear.protected_gear(state,4))
     # The other loadout is still equipped when its mode is inactive.
     story = state.get('extra_progress',{})
     inactive = story.get('sets',{}).get(str(1-story.get('mode',0)),{})
@@ -238,7 +244,7 @@ def wish(state,raw,ctx):
     for mid,count in costs.items():
         copies = [x for x in state['stigmata_list'] if x['id']==mid]
         usable = [x for x in copies if x['unique_id'] not in worn and not x.get('is_protected')
-                  and x['level']<=ids[mid] and not x.get('title_level') and not x.get('exp')
+                  and x['level']<=ids[mid] and not x.get('title_level') and not x.get('title_exp') and not x.get('exp')
                   and not x.get('is_affix_identify') and str(x['unique_id']) not in state.get('stigmata_affixes',{})]
         if len(copies)<=count or len(usable)<count:
             return 2

@@ -59,11 +59,12 @@ class Mailbox:
                     packets = economy_gacha.gacha_display(candidate, b'', ctx)
                 else:
                     raise ValueError('不支持的 GM 操作')
-                candidate.setdefault('gm_nonces', []).append(nonce)
-                account._validate(candidate)
-                if account.path is not None:
-                    account._save(candidate)
-                account.data = candidate
+                if action not in ('shop_catalog', 'supply_state', 'supply_history'):
+                    candidate.setdefault('gm_nonces', []).append(nonce)
+                    account._validate(candidate)
+                    if account.path is not None:
+                        account._save(candidate)
+                    account.data = candidate
         if packets:
             self.push(packets)
         return {'nonce': nonce, 'ok': True, 'message': json.dumps(data, ensure_ascii=False) if data is not None else '已完成', 'result': data}

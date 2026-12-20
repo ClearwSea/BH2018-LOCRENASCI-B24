@@ -103,14 +103,14 @@ class Abyss(unittest.TestCase):
         self.send(145)
         self.assertEqual(self.acc.data['main']['hcoin'],before+120)
 
-    def test_switch_rollback(self):
+    def test_switch_recovers_missing_stigmata(self):
         self.send(1103,u(1,1))
         self.send(39,u(1,101)+u(2,2)+u(3,0))
         self.acc.data['stigmata_list']=[r for r in self.acc.data['stigmata_list'] if r['unique_id']!=2]
         before=deepcopy(self.acc.data['avatar_list'])
-        self.send(1103,u(1,0),1)
+        self.send(1103,u(1,0))
         self.assertEqual(self.acc.data['avatar_list'],before)
-        self.assertEqual(nums(self.send(1101))[2],1)
+        self.assertEqual(nums(self.send(1101))[2],0)
 
     def test_items(self):
         req=u(1,70001)+u(2,0)

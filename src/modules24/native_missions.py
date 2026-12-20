@@ -52,10 +52,39 @@ def split_inventory_reward(state, reward, ctx):
     slots = max(0, state['main'].get('equipment_size_limit', 0)
                 - len(state.get('weapon_list', ())) - len(state.get('stigmata_list', ())))
     items, deferred = [], []
+    stars = {a['avatar_id']: a.get('star', 0) for a in state.get('avatar_list', ())}
     for identity, level, count in reward.get('items', ()):
         if type(count) is not int or count <= 0:
             raise ValueError('invalid reward item count')
         deliver = count
+        if identity in ctx.get('gacha_avatar_cards', {}):
+            meta = ctx['gacha_avatar_cards'][identity]
+            aid = int(meta['avatarID'])
+            if not stars.get(aid) and slots:
+                items.append((identity, level, 1))
+                stars[aid] = int(meta['unlockStar'])
+                slots -= 1
+                count -= 1
+            if not count:
+                continue
+            if not stars.get(aid):
+                deferred.append([identity, level, count])
+                continue
+            # Reserve the same fragment balance for loose fragments and duplicate cards.
+            split = int(ctx['gacha_avatar_stars'][aid, stars[aid]]['recountFragment'])
+            if split <= 0:
+                raise ValueError('invalid duplicate card conversion')
+            frag = int(meta['avatarFragmentID'])
+            if frag not in balances:
+                balances[frag] = next((a.get('fragment', 0) for a in state['avatar_list']
+                                       if a['avatar_id'] == aid), 0)
+            room = max(0, int(ctx['gacha_fragment_rows'][frag]['quantityLimit']) - balances[frag])
+            deliver = min(count, room // split)
+            items.extend((identity, level, 1) for _ in range(deliver))
+            balances[frag] += deliver * split
+            if deliver < count:
+                deferred.append([identity, level, count - deliver])
+            continue
         if identity in materials:
             if identity not in balances:
                 balances[identity] = next((row['num'] for row in state['material_list']
@@ -107,7 +136,7 @@ def load(path):
              'exbossconfig', 'exbossmonsterdata', 'exbossscorereward',
              'newbieguideloginreward', 'newbieguidelevelreward', 'openworldcycledata', 'openworldstorydata',
              'endlessgroup', 'endlessplayergroup', 'dormitoryfurnituredata', 'traininglevelachieve',
-             'materialusedata', 'stagerevivecostdata', 'cabinleveldata', 'cabinextendgradedata',
+             'materialusedata', 'stagerevivecostdata', 'cabinleveldata', 'cabinextendgradedata', 'cabintechtreedata', 'cabinpowercostdata',
              'equipfragdata', 'avatarrewardgroup', 'avatarachieve', 'dormitoryinteractevent',
              'dormitorytalkevent', 'dormitoryeventweight', 'stageresetcostdata',
              'venturecabinbasedata','cabindispatchventuredata','avatarsampledata','affix_titlelevel',
@@ -413,7 +442,8 @@ def load(path):
     goods = index('shopgoodsdata', 'ID')
     pools = {rarity: [(identity, 1, 1) for table in (weapons, stigmata)
                       for identity,row in table.items()
-                      if int(row['rarity']) == rarity and row.get('IsDelete', '0') == '0']
+                      if int(row['rarity']) == rarity and row.get('IsDelete', '0') == '0'
+                      and '废弃' not in row.get('name','')]
              for rarity in (2, 3, 4)}
     avatars = index('avatardata', 'avatarID')
     fragments = index('avatarfragmentdata', 'ID')
@@ -519,6 +549,10 @@ def load(path):
             'material_uses': index('materialusedata', 'useID') if 'materialusedata' in raw else {},
             'revive_prices': index('stagerevivecostdata', 'reviveTimes') if 'stagerevivecostdata' in raw else {},
             'reset_prices': index('stageresetcostdata','times') if 'stageresetcostdata' in raw else {},
+            'cabin_tech': {(int(r['Cabin']),int(r['X']),int(r['Y'])):r
+                           for r in raw.get('cabintechtreedata',()) if _available(r)},
+            'cabin_power': {int(r['Level']):int(r['MaxPowerCost'])
+                            for r in raw.get('cabinpowercostdata',()) if _available(r)},
             'cabin_levels': {(int(r['cabinType']), int(r['level'])): int(r['playerLevelNeed'])
                              for r in raw.get('cabinleveldata', ()) if _available(r)},
             'cabin_caps': {(int(r['cabinType']), int(r['extendGrade'])): int(r['cabinLevelMax'])

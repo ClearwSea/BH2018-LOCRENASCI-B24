@@ -29,6 +29,7 @@ HANDLED_CMDS = (
     859,  # GrandKeyActivateSkillReq
     861,  # GrandKeyContrastReq
     1205, # IslandStorySweepReq
+    1207, # GetIslandStorySweepInfoReq
     1209, # TakeIslandStorySweepRewardReq
 )
 
@@ -56,13 +57,13 @@ DEFAULT_GRAND_KEY_IDS = tuple(sorted(island_data24.GRAND_KEY_WEAPONS))
 TIME_SCALE_DIVISOR = 60
 MIN_TASK_SECONDS = 30
 
-# Standard SEA 2.4 CabinDispatchVentureData IDs (1..176)
+# Fallback pool for hosts without the SEA venture unlock catalog.
 DEFAULT_VENTURE_POOL = (
     1, 2, 3, 4, 5,
     7, 8, 9, 10, 11,
     13, 14, 15, 16, 17,
 )
-VALID_VENTURE_ID_RANGE = range(1, 177)
+SWEEP_FRAGMENTS = frozenset(r[1] for r in island_data24.STORY_SWEEP_DATA.values())
 LOCAL_VENTURE_PRICE = 10
 
 
@@ -104,16 +105,6 @@ def _refund_stamina(state, amount):
     amount = int(amount)
     if amount > 0:
         state["main"]["stamina"] = _u32(int(state["main"].get("stamina", 0)) + amount)
-
-
-def _find_or_create_stage(state, stage_id):
-    stages = state.setdefault("stage_list", [])
-    for row in stages:
-        if isinstance(row, dict) and int(row.get("id", 0)) == stage_id:
-            return row
-    row = {"id": int(stage_id), "progress": 0, "enter_times": 0, "reset_times": 0, "is_done": True}
-    stages.append(row)
-    return row
 
 
 def _equipment_push(materials):
@@ -229,8 +220,8 @@ def _ensure_ventures(state, ctx=None, force_refresh=False):
         vstate = {}
         state["island_ventures"] = vstate
     offers = vstate.setdefault("list", [])
-    # Auto-migrate any out-of-range legacy venture IDs (must exist in SEA 2.4 CabinDispatchVentureData 1..176)
-    valid_offers = [v for v in offers if isinstance(v, dict) and int(v.get("id", 0)) in VALID_VENTURE_ID_RANGE]
+    # Use the same sparse SEA IDs for generation and reload, including 1001..1088.
+    valid_offers = [v for v in offers if isinstance(v, dict) and int(v.get("id", 0)) in island_data24.VENTURE_DATA]
     if len(valid_offers) != len(offers):
         offers = valid_offers
         vstate["list"] = offers
@@ -240,11 +231,19 @@ def _ensure_ventures(state, ctx=None, force_refresh=False):
     if rollover:
         vstate.update(refresh_times=0)
         vstate.pop('quote', None)
-    if force_refresh or rollover or not offers:
+    pool, size, _ = _venture_options(state,ctx or {})
+    if force_refresh or rollover or len(offers) < size:
+        if not force_refresh and not rollover:
+            existing = {r['id'] for r in offers}
+            for vid in pool:
+                if len(offers) >= size:
+                    break
+                if vid not in existing:
+                    offers.append({"id": vid, "end_time": 0, "avatar_id": []})
+            return vstate
         active = [v for v in offers if v.get("avatar_id")]
         active_ids = {int(v["id"]) for v in active}
         new_offers = list(active)
-        pool, size, _ = _venture_options(state,ctx or {})
         # Prefer new tasks to the previous idle offers. Never replace a dispatch.
         old = {int(v['id']) for v in offers}
         if old and pool:
@@ -291,7 +290,24 @@ def _ensure_story_sweeps(state):
     return sstate
 
 
+def migrate_sweep_fragments(state, ctx):
+    """Only repair IDs exclusive to the original story sweep fragment table."""
+    from modules24.native_missions import split_inventory_reward, defer_inventory
+    rows = [r for r in state['material_list'] if r['id'] in SWEEP_FRAGMENTS
+            and r['id'] in ctx.get('gacha_avatar_fragments', {}) and r['id'] not in ctx.get('shop_materials', {})]
+    if not rows:
+        return
+    from modules24.economy_gacha import _grant_avatar_item
+    actual, pending, _ = split_inventory_reward(state, {'items': [(r['id'],0,r['num']) for r in rows if r['num']]}, ctx)
+    for item in actual['items']:
+        _grant_avatar_item(state, item, ctx)
+    defer_inventory(state, pending)
+    state['material_list'] = [r for r in state['material_list'] if r not in rows]
+
+
 def get_story_sweep_snapshot(state, ctx=None):
+    from modules24.battle_stage import rollover_story_attempts
+    rollover_story_attempts(state, ctx or {})
     now = _now(ctx)
     sstate = _ensure_story_sweeps(state)
     blobs = []
@@ -452,7 +468,7 @@ def _handle_level_up_cabin(state, req_bytes, ctx):
     target = next((c for c in cabins if int(c["type"]) == ctype), None)
     if target is None:
         return [(159, proto24.encode("LevelUpCabinRsp", {"retcode": 1}))]
-    if not _advance_cabin(state, target, ctx):
+    if target.get("level_up_end_time") or not _advance_cabin(state, target, ctx):
         return [(159, proto24.encode("LevelUpCabinRsp", {"retcode": 1}))]
     return [
         (159, proto24.encode("LevelUpCabinRsp", {"retcode": 0})),
@@ -465,7 +481,9 @@ def _handle_finish_cabin_level_up(state, req_bytes, ctx):
     ctype = int(req.get("cabin_type", 0))
     cabins = ensure_cabin_list(state, ctx)
     target = next((c for c in cabins if int(c["type"]) == ctype), None)
-    if target is not None and int(target.get("level_up_end_time", 0)) > 0:
+    if not target or not target.get('level_up_end_time') or target['level_up_end_time'] > _now(ctx):
+        return [(163, b'\x08\x01')]
+    if target.get('level_up_end_time'):
         if not _advance_cabin(state, target, ctx):
             return [(163, proto24.encode("FinishCabinLevelUpRsp", {"retcode": 1}))]
     return [
@@ -476,13 +494,12 @@ def _handle_finish_cabin_level_up(state, req_bytes, ctx):
 
 def _handle_speed_up_cabin(state, req_bytes, ctx):
     cabins = ensure_cabin_list(state, ctx)
-    for c in cabins:
-        if int(c.get("level_up_end_time", 0)) > 0:
-            _advance_cabin(state, c, ctx)
-    return [
-        (359, proto24.encode("SpeedUpIslandCabinRsp", {"retcode": 0})),
-        _island_push(state, ctx),
-    ]
+    # Current local upgrades finish immediately. A legacy timer has no cabin
+    # selector in this client, so never complete all pending upgrades at once.
+    pending = [c for c in cabins if c.get('level_up_end_time')]
+    if len(pending)!=1 or pending[0]['level_up_end_time'] > _now(ctx) or not _advance_cabin(state,pending[0],ctx):
+        return [(359,b'\x08\x01')]
+    return [(359,b'\x08\x00'),_island_push(state,ctx)]
 
 
 def _handle_extend_cabin(state, req_bytes, ctx):
@@ -513,6 +530,18 @@ def _handle_add_cabin_tech(state, req_bytes, ctx):
     target = next((c for c in cabins if int(c["type"]) == ctype), None)
     if target is None:
         return [(165, proto24.encode("AddCabinTechRsp", {"retcode": 1}))]
+    nodes = (ctx or {}).get('cabin_tech')
+    if nodes is not None:
+        node = nodes.get((ctype,px,py))
+        existing = [(c['type'],t['pos_x'],t['pos_y']) for c in cabins for t in c['tech_list']]
+        power = next((c['level'] for c in cabins if c['type']==1),0)
+        spent = sum(int(nodes[k]['PowerCost']) for k in existing if k in nodes)
+        if (not node or (ctype,px,py) in existing or target['level'] < int(node['UnlockLevel'])
+                or spent + int(node['PowerCost']) > ctx['cabin_power'].get(power,0)
+                or int(node['UnlockAvatarID']) and not any(a.get('star') and
+                    a['avatar_id']==int(node['UnlockAvatarID']) and a['level']>=int(node['UnlockAvatarLevel'])
+                    for a in state['avatar_list'])):
+            return [(165,b'\x08\x01')]
     techs = target.setdefault("tech_list", [])
     if not any(int(t.get("pos_x", -1)) == px and int(t.get("pos_y", -1)) == py for t in techs):
         techs.append({"pos_x": px, "pos_y": py})
@@ -527,8 +556,9 @@ def _handle_reset_cabin_tech(state, req_bytes, ctx):
     ctype = int(req.get("cabin_type", 0))
     cabins = ensure_cabin_list(state, ctx)
     target = next((c for c in cabins if int(c["type"]) == ctype), None)
-    if target is not None:
-        target["tech_list"] = []
+    if target is None or not target.get('tech_list'):
+        return [(167,b'\x08\x01')]
+    target["tech_list"] = []
     return [
         (167, proto24.encode("ResetCabinTechRsp", {"retcode": 0})),
         _island_push(state, ctx),
@@ -657,13 +687,11 @@ def _handle_cancel_venture(state, req_bytes, ctx):
     vid = int(req.get("venture_id", 0))
     stamina_cost, _, _ = island_data24.VENTURE_DATA.get(vid, (20, 7200, (4001, 1001)))
     vstate = _ensure_ventures(state, ctx)
-    refund = 0
-    for v in vstate["list"]:
-        if int(v["id"]) == vid:
-            if v.get("avatar_id"):
-                refund = stamina_cost
-            v["end_time"] = 0
-            v["avatar_id"] = []
+    row = next((v for v in vstate['list'] if v['id']==vid),None)
+    if not row or not row.get('avatar_id') or row['end_time'] <= _now(ctx):
+        return [(178,b'\x08\x01')]
+    refund = stamina_cost
+    row.update(end_time=0,avatar_id=[])
     _refund_stamina(state, refund)
     return [
         (178, proto24.encode("CancelDispatchIslandVentureRsp", {"retcode": 0, "add_stamina": _u32(refund)})),
@@ -677,29 +705,49 @@ def _handle_speed_up_venture(state, req_bytes, ctx):
     vid = int(req.get("venture_id", 0))
     vstate = _ensure_ventures(state, ctx)
     now = _now(ctx)
-    for v in vstate["list"]:
-        if vid == 0 or int(v["id"]) == vid:
-            v["end_time"] = max(1, now - 1)
-    return [
-        (210, proto24.encode("SpeedUpIslandVentureRsp", {"retcode": 0})),
-        _venture_push(state, ctx),
-    ]
+    target = next((v for v in vstate['list'] if v['id']==vid),None)
+    mid, count = req.get('material_id'), req.get('num',0)
+    seconds = {6011:3600,6012:7200,6013:14400,6014:28800}.get(mid)
+    if not target or not target.get('avatar_id') or target['end_time']<=now or not seconds or count<=0:
+        return [(210,b'\x08\x01')]
+    step = _scaled_duration(seconds)
+    if (count-1)*step >= target['end_time']-now:
+        return [(210,b'\x08\x01')]
+    ok, changed = _consume_materials(state,[(mid,count)])
+    if not ok:
+        return [(210,b'\x08\x01')]
+    target['end_time'] = max(now,target['end_time']-step*count)
+    return [(210,b'\x08\x00'),*_material_push(changed),_venture_push(state,ctx)]
 
 
 def _handle_story_sweep(state, req_bytes, ctx):
     req = proto24.decode("IslandStorySweepReq", req_bytes)
     sweep_id = int(req.get("sweep_id", 0))
     avatars = [int(a) for a in req.get("avatar_id_list", [])]
-    stage_id, _, time_cost, stamina_cost, max_enter_times, _, _ = island_data24.STORY_SWEEP_DATA.get(
-        sweep_id, (0, 10101, 2400, 12, 3, 1800, 12)
-    )
-    stage_row = _find_or_create_stage(state, stage_id) if stage_id > 0 else None
-    if stage_row is not None and max_enter_times > 0 and int(stage_row.get("enter_times", 0)) >= max_enter_times:
-        return [(1206, proto24.encode("IslandStorySweepRsp", {"retcode": 1}))]
+    from modules24.battle_stage import rollover_story_attempts
+    fail = [(1206, b'\x08\x01')]
+    data = island_data24.STORY_SWEEP_DATA.get(sweep_id)
+    if not data or not (ctx or {}).get('stage_config'):
+        return fail
+    stage_id, _, time_cost, stamina_cost, max_enter_times, _, _ = data
+    config = ctx['stage_config'](stage_id)
+    stage_row = next((r for r in state['stage_list'] if r['id'] == stage_id), None)
+    if (not config or not stage_row or not stage_row.get('is_done')
+            or stage_row.get('progress', 0) < config['maxProgress']
+            or state['main']['level'] < config['unlockPlayerLevel']
+            or not set(range(config['challengeCount'])) <= set(stage_row.get('challenge_index_list', []))):
+        return fail
+    active = state.get('island_story_sweeps', {}).get('list', [])
+    owned = {a['avatar_id'] for a in state['avatar_list'] if a.get('star')}
+    if (not 1 <= len(avatars) <= 3 or len(set(avatars)) != len(avatars) or not set(avatars) <= owned
+            or any(r['sweep_id'] == sweep_id or set(avatars).intersection(r.get('avatar_id_list', [])) for r in active)):
+        return fail
+    rollover_story_attempts(state, ctx)
+    if max_enter_times and stage_row.get('enter_times', 0) >= max_enter_times:
+        return fail
     if not _deduct_stamina(state, stamina_cost):
-        return [(1206, proto24.encode("IslandStorySweepRsp", {"retcode": 1}))]
-    if stage_row is not None:
-        stage_row["enter_times"] = int(stage_row.get("enter_times", 0)) + 1
+        return fail
+    stage_row['enter_times'] = stage_row.get('enter_times', 0) + 1
     sstate = _ensure_story_sweeps(state)
     sstate["used_stamina"] = int(sstate.get("used_stamina", 0)) + stamina_cost
     now = _now(ctx)
@@ -710,7 +758,7 @@ def _handle_story_sweep(state, req_bytes, ctx):
         "is_sieged": False,
         "avatar_id_list": avatars,
     }
-    sstate["list"] = [r for r in sstate["list"] if int(r["sweep_id"]) != sweep_id] + [entry]
+    sstate["list"].append(entry)
     blob = proto24.encode("IslandStorySweepData", entry)
     packets = [
         (1206, proto24.encode("IslandStorySweepRsp", {
@@ -729,16 +777,20 @@ def _handle_story_sweep(state, req_bytes, ctx):
 def _handle_take_story_sweep_reward(state, req_bytes, ctx):
     req = proto24.decode("TakeIslandStorySweepRewardReq", req_bytes)
     sweep_id = int(req.get("sweep_id", 0))
-    _, frag_id, _, _, _, scoin_reward, exp_reward = island_data24.STORY_SWEEP_DATA.get(
-        sweep_id, (0, 10101, 2400, 12, 3, 1800, 12)
-    )
-    sstate = _ensure_story_sweeps(state)
-    sstate["list"] = [r for r in sstate["list"] if int(r["sweep_id"]) != sweep_id]
-    state["main"]["scoin"] = min(business_clock24.SCOIN_LIMIT, int(state["main"].get("scoin", 0)) + scoin_reward)
-    granted_mats = []
+    from modules24.economy_gacha import _empty_reward
+    from modules24.modes_social import _grant_signin
+    data = island_data24.STORY_SWEEP_DATA.get(sweep_id)
+    active = state.get('island_story_sweeps', {}).get('list', [])
+    entry = next((r for r in active if r['sweep_id'] == sweep_id), None)
+    if not data or not entry or not (entry.get('is_finished') or 0 < entry.get('over_time', 0) <= _now(ctx)):
+        return [(1210, b'\x08\x01')]
+    _, frag_id, _, _, _, scoin_reward, exp_reward = data
+    reward = _empty_reward([(frag_id, 0, 1), (1001, 0, 2)])
+    reward.update(scoin=scoin_reward, exp=exp_reward)
+    _, sync = _grant_signin(state, reward, ctx)
+    active.remove(entry)
     drop_blobs = []
     if frag_id > 0:
-        granted_mats.append(_grant_material(state, frag_id, 1))
         drop_blobs.append(proto24.encode("DropItem", {
             "item_id": frag_id,
             "level": 0,
@@ -746,7 +798,6 @@ def _handle_take_story_sweep_reward(state, req_bytes, ctx):
             "rarity": 3,
             "is_stage_clear_drop": True,
         }))
-    granted_mats.append(_grant_material(state, 1001, 2))
     drop_blobs.append(proto24.encode("DropItem", {
         "item_id": 1001,
         "level": 0,
@@ -765,9 +816,8 @@ def _handle_take_story_sweep_reward(state, req_bytes, ctx):
             "scoin_reward": scoin_reward,
             "rank_scoin": 0,
         })),
-        _equipment_push(granted_mats),
+        *sync,
         (1208, proto24.encode("GetIslandStorySweepInfoRsp", get_story_sweep_snapshot(state, ctx))),
-        _main_push(state),
     ]
 
 
@@ -814,6 +864,11 @@ def _material_push(rows):
     }))]
 
 
+def _key_level(state, kid):
+    return max((w.get('level',1) for w in state.get('weapon_list',[])
+                if w['id'] in island_data24.GRAND_KEY_WEAPONS.get(kid,())), default=0)
+
+
 def _handle_grand_key_level_up(state, req_bytes, ctx):
     req = proto24.decode("GrandKeyLevelUpReq", req_bytes)
     kid = int(req.get("key_id", 0))
@@ -823,7 +878,7 @@ def _handle_grand_key_level_up(state, req_bytes, ctx):
         return [(854, proto24.encode("GrandKeyLevelUpRsp", {"retcode": 1, "key_id": kid}))]
     max_lv = island_data24.GRAND_KEY_MAX_LV.get(kid, 8)
     cur_lv = max(1, int(target.get("level", 0)))
-    if cur_lv >= max_lv:
+    if cur_lv >= max_lv or _key_level(state,kid) < (30,30,30,35,35,40,45)[cur_lv-1]:
         return [(854, proto24.encode("GrandKeyLevelUpRsp", {"retcode": 1, "key_id": kid, "level": cur_lv}))]
     ok, changed = _consume_materials(state, island_data24.GRAND_KEY_LEVEL_COST.get((kid, cur_lv), ()))
     if not ok:
@@ -845,6 +900,8 @@ def _handle_grand_key_breach(state, req_bytes, ctx):
     if target is None:
         return [(858, proto24.encode("GrandKeyBreachRsp", {"retcode": 1, "key_id": kid}))]
     max_breach = island_data24.GRAND_KEY_MAX_BREACH.get(kid, 0)
+    if not _key_level(state,kid) or target.get('breach_level',0)>=max_breach:
+        return [(858,proto24.encode("GrandKeyBreachRsp", {"retcode":1, "key_id":kid, "breach_level":target.get("breach_level",0)}))]
     target["unlock_level"] = max(1, int(target.get("unlock_level", 0)))
     target["breach_level"] = min(max_breach, int(target.get("breach_level", 0)) + 1)
     return [
@@ -860,6 +917,8 @@ def _handle_grand_key_activate(state, req_bytes, ctx):
     now = _now(ctx)
     costs = []
     plan = []
+    seen = set()
+    fail = [(860,b'\x08\x01')]
     for raw_skill in req.get("key_list", []):
         if not isinstance(raw_skill, (bytes, bytearray)):
             continue
@@ -868,12 +927,16 @@ def _handle_grand_key_activate(state, req_bytes, ctx):
         sid = int(sk.get("skill_id", 0))
         last_time = int(sk.get("last_time", 0)) or 86400
         target = by_id.get(kid)
-        if target is None or int(target.get("unlock_level", 0)) <= 0:
-            continue
-        cost = island_data24.GRAND_KEY_SKILL_COST.get(sid)
-        if cost:
-            costs.append(cost)
+        if (not target or not _key_level(state,kid) or kid in seen or sid//100!=kid
+                or sid not in island_data24.GRAND_KEY_SKILL_COST or target['level']<sid%100
+                or not 0 < last_time <= 86400 or now+last_time > 0xffffffff
+                or target.get('end_time',0)>now and (target.get('skill') or {}).get('skill_id')==sid):
+            return fail
+        seen.add(kid)
+        costs.append(island_data24.GRAND_KEY_SKILL_COST[sid])
         plan.append((target, kid, sid, last_time))
+    if not plan:
+        return fail
     ok, changed = _consume_materials(state, costs)
     if not ok:
         return [(860, proto24.encode("GrandKeyActivateSkillRsp", {"retcode": 1}))]
@@ -949,4 +1012,6 @@ def register(registry, helpers):
     registry[859] = _handle_grand_key_activate
     registry[861] = _handle_grand_key_contrast
     registry[1205] = _handle_story_sweep
+    registry[1207] = lambda state,raw,ctx: [(1208, proto24.encode(
+        "GetIslandStorySweepInfoRsp", get_story_sweep_snapshot(state, ctx)))] if not raw else [(1208, b'\x08\x01')]
     registry[1209] = _handle_take_story_sweep_reward

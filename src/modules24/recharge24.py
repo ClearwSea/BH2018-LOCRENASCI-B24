@@ -204,32 +204,27 @@ def _handle_get_vip_reward(state, req_bytes, ctx):
     rt = _welfare_runtime(state)
     if not levels or any(lvl not in TIER_BY_LEVEL or total < TIER_BY_LEVEL[lvl][0] or str(lvl) in rt["receipts"] for lvl in levels):
         return [(200, proto24.encode("GetVipRewardRsp", {"retcode": 1}))]
+    from modules24.native_missions import split_inventory_reward, defer_inventory
     reward_blobs = []
-    granted_weapons = []
-    granted_materials = []
-    for lvl in levels:
-        if str(lvl) in rt["receipts"]:
-            continue
+    weapons, materials = [], []
+    for lvl in dict.fromkeys(levels):
         _, reward_id, items = TIER_BY_LEVEL[lvl]
-        item_blobs = []
-        for item_id, item_level, item_num in items:
-            if item_level > 0:
-                for _ in range(max(1, item_num)):
-                    granted_weapons.append(_grant_weapon(state, item_id, item_level))
+        actual, pending, _ = split_inventory_reward(state, {'items':items}, ctx or {})
+        defer_inventory(state, pending)
+        blobs = []
+        for item_id, level, count in actual['items']:
+            if level:
+                weapons.extend(_grant_weapon(state, item_id, level) for _ in range(count))
             else:
-                granted_materials.append(_grant_material(state, item_id, item_num))
-            item_blobs.append(proto24.encode("RewardItemData", {
-                "id": item_id,
-                "level": item_level,
-                "num": item_num,
-            }))
-        reward_blobs.append(proto24.encode("RewardData", {"item_list": item_blobs}))
+                materials.append(_grant_material(state, item_id, count))
+            blobs.append(proto24.encode('RewardItemData', dict(id=item_id, level=level, num=count)))
+        reward_blobs.append(proto24.encode('RewardData', {'item_list': blobs}))
         rt["receipts"][str(lvl)] = {"reward_id": reward_id, "claimed_at": int(time.time())}
     packets = [
         (200, proto24.encode("GetVipRewardRsp", {"retcode": 0, "reward_list": reward_blobs})),
     ]
-    if granted_weapons or granted_materials:
-        packets.append(_equipment_push(granted_weapons, granted_materials))
+    if weapons or materials:
+        packets.append(_equipment_push(weapons, materials))
     packets.append((198, proto24.encode("GetVipRewardDataRsp", vip_reward_snapshot(state))))
     return packets
 

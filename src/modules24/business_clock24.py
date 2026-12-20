@@ -43,7 +43,7 @@ def recover_stamina(state, ctx, *, start_overflow=True):
     due = state.get('stamina_next_at')
     overflow = 0
     if main['stamina'] < cap:
-        if type(due) is not int or due <= 0:
+        if type(due) is not int or due <= 0 or due > now + max(3600, period):
             left = int(main.get('stamina_recover_left_time', 0))
             due = now + (left if 0 < left <= period else period)
         if now >= due:
@@ -65,7 +65,7 @@ def recover_stamina(state, ctx, *, start_overflow=True):
             due = state.get('dorm_overflow_at', now + period)
             overflow = max(0, 1 + (now - due) // period)
             due += overflow * period
-        state['dorm_overflow_at'] = due if due and due > now else now + period
+        state['dorm_overflow_at'] = due if due and now < due <= now + max(3600, period) else now + period
         if overflow:
             dorm = state.setdefault('dormitory', {})
             limit = int(config['OperationReward'])
@@ -105,13 +105,19 @@ def start_timestamp(day):
 
 
 def retained_date(saved, day, *, legacy=False):
-    """Preserve one early rollover written by the legacy calendar clock."""
+    """Keep the latest earned business day during a device clock rollback."""
     if not saved:
         return day
     previous = date.fromisoformat(saved)
-    if previous > day and (not legacy or previous != day + timedelta(days=1)):
-        raise ValueError('business clock moved backwards')
     return max(previous, day)
+
+
+def validate_editor_resources(values):
+    caps = {'stamina': 999, 'skill_point': SKILL_POINT_LIMIT, 'friends_point': FRIENDS_POINT_LIMIT,
+            'mcoin': 0x7fffffff}
+    for key, cap in caps.items():
+        if values.get(key, 0) > cap:
+            raise ValueError(f'{key} 超过上限 {cap}')
 
 
 def clamp_scoin(value):

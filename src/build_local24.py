@@ -169,6 +169,49 @@ def stigmata_asset(payload, record, decoder):
     return result
 
 
+def material_capacity_asset(payload, record, decoder):
+    """Leave one unit of client preview space for unrelated full stacks.
+
+    The SEA UI checks every stack before sending UseMaterial. The authoritative
+    grant still checks the original donor limits on a disposable account copy.
+    """
+    from packager24.battle_lab_resources import _text_asset
+    file = serialized(bytes(payload))
+    obj = file.objects[record['path_id']]
+    raw = obj.get_raw_data()
+    if record['path'].startswith('data/'):
+        name, content = resources.text_asset(raw)
+        lines = content.decode('utf8').splitlines(keepends=True)
+        index = lines[0].split('\t').index('quantityLimit')
+        for i in range(1,len(lines)):
+            fields = lines[i].split('\t')
+            if len(fields)>index and fields[index].isdigit() and int(fields[index])>0:
+                fields[index] = str(int(fields[index])+1)
+                lines[i] = '\t'.join(fields)
+        return _text_asset(bytes(payload),obj.path_id,name,''.join(lines).encode())
+    kind = 'MoleMole.ItemMetaData'
+    spans = []
+    rows = decoder.rows(raw,kind,spans)
+    fields = decoder.fields(decoder.names[kind])
+    data = bytearray(raw)
+    for row,(start,end) in zip(rows,spans):
+        reader = resources.Reader(raw,start)
+        for name,pointer in fields:
+            offset = reader.pos
+            value = decoder.value(reader,pointer)
+            if name == 'quantityLimit':
+                if reader.pos-offset != 4 or value<=0:
+                    raise ValueError('unexpected MaterialData limit')
+                row[name] = value+1
+                struct.pack_into('<i',data,offset,row[name])
+                break
+    obj.set_raw_data(bytes(data))
+    result = file.save()
+    if decoder.rows(serialized(result).objects[obj.path_id].get_raw_data(),kind)!=rows:
+        raise ValueError('MaterialData readback mismatch')
+    return result
+
+
 def weapon_icons_asset(payload, record, decoder):
     """Use shipping SEA sprites for the five weapons mapped to TestIcon."""
     from packager24.battle_lab_resources import _text_asset
@@ -489,6 +532,8 @@ def build(base, donor, output, *, practice=False, stigmata_art=False):
                 payload = curated_shop_asset(payload, record, practice_decoder)
             if practice and record['path'] in (RATE_TABLE, RATE_TYPED):
                 payload = shop_price_asset(payload, record, practice_decoder)
+            if practice and record['path'] in ('_exceloutputasset/materialdata','data/_exceloutput/materialdata'):
+                payload = material_capacity_asset(payload,record,practice_decoder)
             if practice and record['path'] in ('_exceloutputasset/weapondata', 'data/_exceloutput/weapondata'):
                 payload = weapon_icons_asset(payload, record, practice_decoder)
             if stigmata_art and record['path'] in ('_exceloutputasset/stigmatadata', 'data/_exceloutput/stigmatadata'):

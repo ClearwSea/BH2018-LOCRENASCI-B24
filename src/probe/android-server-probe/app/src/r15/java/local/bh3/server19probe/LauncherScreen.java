@@ -48,7 +48,7 @@ import java.util.Locale;
 
 /** Native launcher presentation. All actions and progress come from IntegratedActivity. */
 final class LauncherScreen {
-    static final String VERSION = "B24-V0.2.6";
+    static final String VERSION = "B24-V0.2.7";
     static final String TARGET = local.bh3.probe24.BuildConfig.GAME_ABI;
     static final String DISPLAY_VERSION = VERSION + ("x86".equals(TARGET) ? " [X86]" : " [A32]");
     interface Actions {

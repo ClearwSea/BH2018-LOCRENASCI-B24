@@ -15,12 +15,12 @@ def register(registry, helpers):
 
 def replace_state(account, candidate):
     """Validate before changing memory or disk; caller supplies the complete save."""
-    from server24 import normalize_account
+    from server24 import INITIAL_STATE, normalize_account
     state = deepcopy(candidate)
     with account.lock:
-        if not isinstance(state, dict) or state.get("schema") != 1:
+        if not isinstance(state, dict) or type(state.get("schema")) is not int or state.get("schema") != 1:
             raise ValueError("invalid account schema")
-        for key, value in account.data.items():
+        for key, value in INITIAL_STATE.items():
             if key != 'uid' and (key not in state or type(state[key]) is not type(value)):
                 raise ValueError(f"invalid or missing account field: {key}")
         normalize_account(state)
@@ -103,7 +103,7 @@ def create_local_editor(account, port=0, catalog=None):
                 return self.reply(404, {"error": "not found"})
             try:
                 size = int(self.headers.get("Content-Length", "-1"))
-                if size < 0 or size > 4 * 1024 * 1024:
+                if size < 0 or size > 16 * 1024 * 1024:
                     raise ValueError("invalid content length")
                 candidate = json.loads(self.rfile.read(size))
                 result = replace_state(account, candidate)

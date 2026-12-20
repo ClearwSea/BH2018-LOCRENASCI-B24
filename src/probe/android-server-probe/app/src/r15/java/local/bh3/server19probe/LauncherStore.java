@@ -305,7 +305,8 @@ final class LauncherStore {
             if (!java.util.Arrays.equals(importReceipt, read(new File(staging, "formal-import.json"))))
                 throw new IOException("备份校验失败，未保存");
         }
-        if (editor) write(new File(staging, "metadata.json"), "{\"source\":\"editor\"}".getBytes("UTF-8"));
+        JSONObject metadata = new JSONObject().put("rotation", 1).put("source", editor ? "editor" : "switch");
+        write(new File(staging, "metadata.json"), metadata.toString().getBytes("UTF-8"));
         if (target.exists()) throw new IOException("自动备份目标已存在");
         Os.rename(staging.getPath(), target.getPath());
     }
@@ -541,7 +542,7 @@ final class LauncherStore {
         }
         return backups;
     }
-    /** Keep at most ten app-generated automatic backups. */
+    /** Rotate only new automatic backups. Leave older versions and manual exports intact. */
     private static void trimAutomaticBackups(File directory, File current) throws IOException {
         trimAutomaticBackups(directory, current, null);
     }
@@ -551,8 +552,16 @@ final class LauncherStore {
             int date = Long.compare(left.lastModified(), right.lastModified());
             return date != 0 ? date : left.getName().compareTo(right.getName());
         });
-        int remove = backups.size() - 10;
+        java.util.ArrayList<File> managed = new java.util.ArrayList<>();
         for (File backup : backups) {
+            File meta = new File(backup, "metadata.json");
+            if (!meta.isFile()) continue;
+            try {
+                if (new JSONObject(new String(read(meta), "UTF-8")).optInt("rotation") == 1) managed.add(backup);
+            } catch (Exception invalid) { continue; }
+        }
+        int remove = managed.size() - 20;
+        for (File backup : managed) {
             if (remove <= 0) break;
             if (backup.getCanonicalFile().equals(current.getCanonicalFile())) continue;
             if (protectedHistory != null && backup.getCanonicalFile().equals(protectedHistory.getCanonicalFile())) continue;

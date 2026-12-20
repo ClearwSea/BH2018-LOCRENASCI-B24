@@ -169,7 +169,8 @@ def handle(mailbox, command, original_execute):
             level = 1
             if command.get('maxed'):
                 rows = mailbox.catalog['weapondata'] + mailbox.catalog['stigmatadata']
-                row = next((r for r in rows if int(r['ID']) == identity), None)
+                from modules24.presets_gm import _available
+                row = next((r for r in rows if _available(r) and int(r['ID']) == identity), None)
                 if row is None: raise ValueError('装备不在 2.4 目录中')
                 level = int(row['maxLv'])
             op = {'op':'grant_item','id':identity,'count':quantity,'level':level}
@@ -182,12 +183,13 @@ def handle(mailbox, command, original_execute):
             values={str(r['id']):min(r['num'],limits[r['id']]) for r in pack['items'] if r['id'] in limits and limits[r['id']]>0}
             if not values: raise ValueError('此材料包在 2.4 中没有可用材料')
             op = {'op':'materials_fill','values':values}
-        before = {r['id']: r['num'] for r in mailbox.account.data['material_list']} if action == 'replenish' else {}
-        reply = original_execute(_wrapped(command, 'editor', operation=op))
-        if action == 'replenish':
-            after = {r['id']: r['num'] for r in mailbox.account.data['material_list']}
-            added = sum(max(0, after.get(int(i), 0) - before.get(int(i), 0)) for i in op['values'])
-            reply.update(added_total=added, already_full=(added == 0))
+        with mailbox.account.lock:
+            before = {r['id']: r['num'] for r in mailbox.account.data['material_list']} if action == 'replenish' else {}
+            reply = original_execute(_wrapped(command, 'editor', operation=op))
+            if action == 'replenish':
+                after = {r['id']: r['num'] for r in mailbox.account.data['material_list']}
+                added = sum(max(0, after.get(int(i), 0) - before.get(int(i), 0)) for i in op['values'])
+                reply.update(added_total=added, already_full=(added == 0))
         # Read-only calculation after the committed editor transaction.
         from modules24.economy_gacha import shop_catalog
         reply.update(_state(mailbox, shop_catalog(mailbox.account.data, mailbox.context)))
@@ -235,15 +237,12 @@ def handle(mailbox, command, original_execute):
         account=mailbox.account
         with account.lock:
             if nonce in account.data.get('gm_nonces',[]): raise ValueError('请求已处理')
-            shadow=AccountState(); shadow.data=deepcopy(account.data)
-            packets=[]
-            for operation in operations:
-                result=editor_api24.apply(shadow,mailbox.catalog,operation,mailbox.context['grant_reward'])
-                packets.extend(result['packets'])
-            shadow.data.setdefault('gm_nonces',[]).append(nonce)
-            account._validate(shadow.data)
-            if account.path is not None: account._save(shadow.data)
-            account.data=shadow.data
+            from modules24.economy_gacha import _empty_reward
+            candidate = deepcopy(account.data)
+            batch = [(op['id'],op['level'],op['count']) for op in operations]
+            mailbox.context['grant_reward'](candidate, _empty_reward(batch))
+            candidate.setdefault('gm_nonces',[]).append(nonce)
+            packets = editor_api24.commit(account, candidate)['packets']
         mailbox.push(packets)
         return {'nonce':nonce,'ok':True,'message':'已发放整套装备'}
     if action == 'gameplay':
@@ -330,6 +329,8 @@ def save(context, value, effective_begin):
     if path.exists():
         account=AccountState(path)
         current=account.data.get('endless_runtime',{})
-        if current.get('begin') == modes_social._endless_period({})[0] and current.get('active') and values.get('abyss_temperature') != gm_config24.read(directory)['abyss_temperature']:
-            raise ValueError('深渊战斗中无法修改温度')
+        if current.get('begin') == modes_social._endless_period({})[0] and current.get('active') and any(
+                k in values and values[k] != gm_config24.read(directory)[k]
+                for k in ('abyss_temperature','abyss_mode')):
+            raise ValueError('深渊战斗中无法修改配置')
     return json.dumps(gm_config24.save(directory, values, effective_begin), ensure_ascii=False)

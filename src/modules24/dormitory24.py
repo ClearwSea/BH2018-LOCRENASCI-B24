@@ -54,6 +54,7 @@ def _finish_facility_upgrade(state, ctx):
     levels[str(upgrade['type'])] = int(upgrade['target_level'])
     dorm['facility_levels'] = levels
     del dorm['facility_upgrade']
+    dorm['facility_finished'] = upgrade['type']
     return True
 
 
@@ -285,7 +286,7 @@ def _storage(dorm, catalog, ctx):
     level = dorm.get('facility_levels', {}).get('9', 1)
     row = (catalog or {}).get('dormitoryfacilityleveldata', {}).get((9, level))
     today = business_clock24.today(ctx).isoformat()
-    return row, (row and dorm.get('store_day') != today and
+    return row, (row and (dorm.get('store_day') or '') < today and
                  dorm.get('store_stamina', 0) < int(row['OperationReward']))
 
 
@@ -533,7 +534,7 @@ def register(registry, helpers):
             # The client applies house_list only for type 0. Type 1 fires
             # the completion dialog immediately against its cached house.
             # Refresh that cache before announcing the new level.
-            finished = state['dormitory'].pop('finished_upgrade_house', None)
+            finished = state['dormitory'].pop('finished_upgrade_house', None) if selector == 1 else None
             data.pop('level_up_end_house_id', None)
             if selector == 1 and finished and str(finished) in _houses(state):
                 packets.append((702, encode('GetDormDataRsp', dict(data, data_type=0))))
@@ -898,8 +899,9 @@ def register(registry, helpers):
                     levels[str(upgrade['type'])] = upgrade['target_level']
                     dorm['facility_levels'] = levels
                     del dorm['facility_upgrade']
-                elif not auto_finished:
+                elif not auto_finished and not dorm.get('facility_finished'):
                     raise ValueError('upgrade incomplete')
+                dorm.pop('facility_finished',None)
             else:
                 fields = _fields(request)
                 kind, target = _scalar(fields, 1), _scalar(fields, 2)
@@ -920,6 +922,7 @@ def register(registry, helpers):
                 end = now + _scaled_upgrade_seconds(int(row['UpgradeTime']))
                 if not 0 < now <= end <= 0xffffffff:
                     raise ValueError('invalid upgrade time')
+                dorm.pop('facility_finished',None)
                 dorm['facility_upgrade'] = {'type': kind, 'target_level': target, 'end_time': end}
             response = 726 if finish else 724
             packets = equipment_snapshot(candidate, b'', {}) + [(702, encode('GetDormDataRsp', dorm_data(candidate, {}, ctx.get('growth_catalog'), ctx))), (response, _uint(1, 0))]
@@ -929,6 +932,14 @@ def register(registry, helpers):
         except (ValueError, TypeError, KeyError, OverflowError):
             return [(726 if finish else 724, _uint(1, 1))]
 
+    def training_item(state,catalog,kind,identity):
+        bag, table = ('weapon_list','weapondata') if kind==3 else ('stigmata_list','stigmatadata')
+        item = next(x for x in state[bag] if x['unique_id']==identity)
+        meta = catalog[table][item['id']]
+        if item['level']>=int(meta['maxLv']):
+            raise ValueError('equipment at maximum level')
+        return item,meta,catalog['equipmentleveldata']
+
     def facility(state, request, ctx, operation):
         from modules24.avatar_equip import _snapshot
         original = state
@@ -936,6 +947,7 @@ def register(registry, helpers):
         try:
             fields = _fields(request)
             kind = _scalar(fields, 1)
+            _finish_facility_upgrade(state, ctx)
             # 2.4 FacilityOperationPageContext: type 1 = avatar EXP, type 2 = dorm skill points.
             if kind not in FACILITY_TYPES:
                 raise ValueError('unsupported facility type')
@@ -951,10 +963,15 @@ def register(registry, helpers):
             packets = []
             if operation == 'start':
                 identity = _scalar(fields, 2)
-                if active or not any(a['avatar_id'] == identity and a.get('star', 0) for a in state['avatar_list']):
-                    raise ValueError('invalid or busy avatar')
-                if any(item.get('id') == identity for item in work.values()):
-                    raise ValueError('avatar already working')
+                if active or kind not in (1,2,3,4):
+                    raise ValueError('unsupported or busy facility')
+                if kind in (3,4):
+                    _, meta, _ = training_item(state,catalog,kind,identity)
+                elif not any(a['avatar_id']==identity and a.get('star') for a in state['avatar_list']):
+                    raise ValueError('invalid avatar')
+                if any(item.get('id')==identity and bool(item.get('equipment'))==(kind in (3,4))
+                       for item in work.values()):
+                    raise ValueError('already working')
                 power_row = catalog.get('dormitoryfacilityleveldata', {}).get((7, dorm.get('facility_levels', {}).get('7', 1)), {})
                 power_limit = int(power_row.get('EnergyLimitBonus', 30))
                 power, _ = _recover_dorm_power(state.setdefault('dormitory', {}), power_limit, now)
@@ -962,6 +979,8 @@ def register(registry, helpers):
                 if power < cost or not 0 < now <= 0xffffffff:
                     raise ValueError('insufficient power or invalid time')
                 work[str(kind)] = {'id': identity, 'begin_time': now}
+                if kind in (3,4):
+                    work[str(kind)]['equipment'] = True
                 new_power = power - cost
                 state['dormitory'].update(facility_work=work, power=new_power)
                 if new_power < power_limit and not state['dormitory'].get('power_recover_time'):
@@ -974,7 +993,8 @@ def register(registry, helpers):
             else:
                 if not active or now < active['begin_time'] + int(config['OperationTime']):
                     raise ValueError('training incomplete')
-                avatar = next(a for a in state['avatar_list'] if a['avatar_id'] == active['id'] and a.get('star', 0))
+                if kind in (1,2):
+                    avatar = next(a for a in state['avatar_list'] if a['avatar_id'] == active['id'] and a.get('star', 0))
                 if kind == 1:
                     levels = catalog['avatarleveldata']
                     cap = min(int(catalog['playerleveldata'][state['main']['level']]['avatarLevelLimit']), max(levels))
@@ -993,10 +1013,21 @@ def register(registry, helpers):
                 elif kind == 2:
                     reward = int(config['OperationReward'])
                     avatar['dorm_skill_point'] = min(0xffffffff, avatar.get('dorm_skill_point', 0) + reward)
+                elif kind in (3,4) and active.get('equipment'):
+                    item, meta, levels = training_item(state,catalog,kind,active['id'])
+                    level = item['level']
+                    exp = item.get('exp',0) + int(config['OperationReward'])
+                    key = 'Type'+meta['expType']
+                    while level < int(meta['maxLv']) and exp >= int(levels[level][key]):
+                        exp -= int(levels[level][key])
+                        level += 1
+                    item.update(level=level,exp=min(exp,int(levels[level][key])))
+                    from modules24.avatar_equip import equipment_snapshot
+                    packets.extend(equipment_snapshot(state,b'',ctx))
                 else:
-                    reward = int(config.get('OperationReward', 0))
-                    if reward > 0:
-                        business_clock24.credit_scoin(state['main'], reward)
+                    # Legacy work stored an avatar ID in an equipment slot.
+                    # Never credit a different item with the same number.
+                    raise ValueError('cancel legacy facility work')
                 del work[str(kind)]
                 state.setdefault('dormitory', {})['facility_work'] = work
                 packets.append((25, _snapshot(state)))

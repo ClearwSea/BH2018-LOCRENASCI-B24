@@ -144,8 +144,11 @@ def _prepare_player_prefs(context, state, switched=False):
                 meta = json.loads(receipt.read_bytes())
                 if isinstance(meta, dict) and isinstance(meta.get('story_session'), str):
                     session = meta['story_session']
+                elif not isinstance(meta, dict) or 'story_session' in meta:
+                    return
             except (OSError, ValueError):
                 logging.warning('Cannot read story session')
+                return
         marker = 'bh24_story_' + key
         previous = str(prefs.getString(marker, '')) if prefs.contains(marker) else None
         updated = _story_difficulty(state, updated, session, previous, switched)
@@ -167,7 +170,8 @@ def start(context, launching_game=True):
     gm_entry24.configure(context)
     from standalone_runtime24 import Runtime
     _runtime = Runtime(stage, files / 'save' / 'account.json', 'local',
-                       module_context=make_context, cached_sdk_identity=cached_sdk_identity(context))
+                       module_context=lambda stage: dict(make_context(stage), reward_notice=context.rewardNotice),
+                       cached_sdk_identity=cached_sdk_identity(context))
     if launching_game:
         _prepare_player_prefs(context, _runtime.http.accounts.state.data)
     addresses = _runtime.start()
@@ -271,13 +275,14 @@ def import_save():
     if len(raw) > 16 * 1024 * 1024:
         raise ValueError('存档超过 16 MiB')
     state = json.loads(raw.decode('utf-8-sig'))
-    if not isinstance(state, dict) or state.get('schema') != 1 or any(
+    if not isinstance(state, dict) or type(state.get('schema')) is not int or state.get('schema') != 1 or any(
             type(state.get(k)) is not type(v) for k, v in INITIAL_STATE.items() if k != 'uid'):
         raise ValueError('存档格式不匹配')
     normalize_account(state)
     AccountState._validate(state)
-    account = AccountState(path)
     _backup_save(path)
+    account = AccountState()
+    account.path = path
     account._save(state)
     source.unlink()
 

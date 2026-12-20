@@ -260,6 +260,8 @@ def rollover_story_attempts(state, ctx):
         return
     # A legacy save has no trustworthy date. Keep its counts until the first rollover.
     if previous:
+        if 'island_story_sweeps' in state:
+            state['island_story_sweeps']['used_stamina'] = 0
         for row in state.get('stage_list', ()):
             if row['id'] in daily_ids:
                 row.update(enter_times=0, reset_times=0, assist_enter_times=0)
@@ -470,7 +472,11 @@ def stage_end(state, req_bytes, ctx):
     if status == 1:
         # Provider applies real configured rewards to the disposable preview,
         # including inventory/currency/EXP and challenge reward messages.
-        rewards = ctx['stage_settle'](preview, deepcopy(config), deepcopy(active),
+        earned = deepcopy(config)
+        for key, buff in state.get('reward_chips', {}).items():
+            if key in ('playerExpReward', 'avatarExpReward', 'scoinReward') and buff['until'] > business_clock24.timestamp(ctx):
+                earned[key] += earned[key] // 2
+        rewards = ctx['stage_settle'](preview, earned, deepcopy(active),
                                       deepcopy(drop_rows), list(challenges))
         if 'scoin' in preview['main']:
             before = business_clock24.clamp_scoin(state['main'].get('scoin', 0))
@@ -509,6 +515,9 @@ def stage_end(state, req_bytes, ctx):
     if status == 1 and any(cmd == 42 for cmd, _ in packets):
         projection = stage_snapshot(preview, b'', ctx)[0]
         packets = [projection if cmd == 42 else (cmd, body) for cmd, body in packets]
+    if status == 1 and preview.get('extra_progress',{}).get('enhanced_acts') != state.get('extra_progress',{}).get('enhanced_acts'):
+        from modules24.chronology24 import snapshot
+        packets += snapshot(preview, b'', ctx)
     if status == 1 and ctx.get('weekday_catalog') is not None and stage_id in ctx['weekday_catalog']['stages']:
         from modules24.weekday_training import snapshot as weekday_snapshot
         packets += weekday_snapshot(preview, b'', ctx)
@@ -529,9 +538,13 @@ def stage_inner_report(state, req_bytes, ctx):
 
 
 def buff_effects(state, req_bytes, ctx):
-    # No server-side buff effects are configured by the current provider.
     list(iter_fields(req_bytes))
-    return [(577, b'\x08\x00')]
+    now = business_clock24.timestamp(ctx)
+    body = _uint(1, 0)
+    for row in state.get('reward_chips', {}).values():
+        if row['until'] > now:
+            body += _message_field(2, _uint(1, row['effect']) + _uint(2, row['until']) + _uint(3, 259200))
+    return [(577, body)]
 
 
 def reset_attempts(state, raw, ctx):
@@ -727,6 +740,7 @@ def load_compat_stage_provider(apk_path):
         return plan
     def stage_settle(state, config, active, drops, challenges):
         from proto24 import varint
+        from modules24.native_missions import split_inventory_reward, defer_inventory
         stage = next(row for row in state['stage_list'] if row['id'] == config['levelId'])
         main = state['main']
         old_challenges = set(stage.get('challenge_index_list', []))
@@ -735,13 +749,17 @@ def load_compat_stage_provider(apk_path):
             if index in old_challenges:
                 continue
             reward = rewards[config['challengeRewards'][index]]
-            fields = ('RewardExp', 'RewardSCoin', 'RewardStamina', 'RewardSkillPoint', 'RewardFriendPoint', 'RewardDutyPoint')
+            fields = ('RewardExp', 'RewardStamina', 'RewardSkillPoint', 'RewardFriendPoint', 'RewardDutyPoint')
             if any(int(reward[k]) for k in fields) or any(int(reward[f'RewardItem{i}ID']) for i in range(1, 6)):
                 raise ValueError('OPEN unsupported challenge reward')
             amount = int(reward['RewardHCoin'])
             main['hcoin'] = main.get('hcoin', 0) + amount
             main['free_hcoin'] = main.get('free_hcoin', 0) + amount
-            reward_wire = b'\x18' + varint(amount)
+            gold = int(reward['RewardSCoin'])
+            credited = business_clock24.credit_scoin(main, gold)
+            if credited < gold:
+                defer_inventory(state, [], gold - credited)
+            reward_wire = (b'\x10' + varint(credited) if gold else b'') + b'\x18' + varint(amount)
             messages.append(b'\x08' + varint(index) + b'\x12' + varint(len(reward_wire)) + reward_wire)
         def add_exp(target, amount, rows, limit, captain=False):
             level, exp = target['level'], target.get('exp', 0) + amount
@@ -770,7 +788,6 @@ def load_compat_stage_provider(apk_path):
             if avatar['avatar_id'] in active['avatar_id_list']:
                 add_exp(avatar, config['avatarExpReward'], avatar_levels, avatar_limit)
         # Preflight uses a disposable copy. Only a committed win persists overflow.
-        from modules24.native_missions import split_inventory_reward, defer_inventory
         inventory = {'shop_materials': materials, 'shop_weapons': weapons,
                      'shop_stigmata': stigmata, 'gacha_avatar_fragments': fragment_avatars,
                      'gacha_fragment_rows': fragments}

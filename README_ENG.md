@@ -71,7 +71,8 @@ Both APKs share one `client-videos-24.zip` containing the OBB and CGs. Check `bu
 1. Choose A32 for phones with 32-bit ARM support or working system translation. X86 requires an emulator that runs 32-bit x86 apps. Tested on Android 9 with a Sony SOV36 and LDPlayer 9.5.39.0. Smoke tests covered upgrades, existing saves, notices, equipment lists and GM search. Other environments and gameplay may vary.
 2. Before upgrading or switching builds, export the save outside the app and keep the original signing key. Back up and migrate `user-data/` when replacing the builder. Rebuild and install the APK to update the game.
 3. Check the launcher’s `[A32]` or `[X86]` label. If compatibility warnings appear, verify the selected build before proceeding. Keep your save and avoid uninstalling or clearing app data.
-4. On first launch, import the **same-build** `client-videos-24.zip` without extracting it. Create or import a save in the Save Editor and log in offline. If LDPlayer shows phone verification, confirm, deny the Android phone permission, then confirm the in-game prompt.
+4. Starting with v0.2.7, the launcher backs up the current save before switching and rotates the latest 20 new automatic backups. Older backups and manual exports are preserved. Export a separate copy before upgrading or uninstalling. For downgrades, use that original copy because earlier releases cannot read compressed histories.
+5. On first launch, import the **same-build** `client-videos-24.zip` without extracting it. Create or import a save in the Save Editor and log in offline. If LDPlayer shows phone verification, confirm, deny the Android phone permission, then confirm the in-game prompt.
 
 [Report issues](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/issues) with the full launcher version and architecture, device or emulator version, Android version, reproduction steps and screenshots.
 

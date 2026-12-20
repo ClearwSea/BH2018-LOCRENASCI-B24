@@ -694,6 +694,8 @@ def gacha(state, req_bytes, ctx):
     if kind not in (1, 2, 3, 5, 10) or count not in (1, 10) or req.get(4) != state.get('gacha_runtime', {}).get('seed'):
         return [(59, _u(1, 1))]
     if not all(pools.get(rarity) for rarity in (2, 3, 4)): raise ValueError('incomplete native gacha pool')
+    if len(state['weapon_list']) + len(state['stigmata_list']) + count > state['main']['equipment_size_limit']:
+        return [(59, _u(1, 4))]
     work = deepcopy(state); main = work['main']
     ticket_id = {2:1101, 3:1102, 5:1103, 10:1105}.get(kind)
     theme = _theme(work,ctx,kind)
@@ -732,14 +734,18 @@ def gacha(state, req_bytes, ctx):
     ordinary = []
     splits = []
     avatar_changed = False
-    for item, rarity in pulled:
-        if item[0] in ctx.get('gacha_avatar_cards', {}) or item[0] in ctx.get('gacha_avatar_fragments', {}):
-            splits.append(_grant_avatar_item(work, item, ctx))
-            avatar_changed = True
-        else:
-            splits.append(0)
-            ordinary.append(item)
-    _, sync = _grant(work, _empty_reward(ordinary), ctx)
+    try:
+        for item, rarity in pulled:
+            if item[0] in ctx.get('gacha_avatar_cards', {}) or item[0] in ctx.get('gacha_avatar_fragments', {}):
+                splits.append(_grant_avatar_item(work, item, ctx))
+                avatar_changed = True
+            else:
+                splits.append(0)
+                ordinary.append(item)
+        _, sync = _grant(work, _empty_reward(ordinary), ctx)
+    except InventoryFull as exc:
+        reason = str(exc)
+        return [(59, _u(1, 8 if 'fragment' in reason else 7 if 'material' in reason else 4))]
     if avatar_changed:
         from modules24.avatar_equip import _snapshot
         sync.insert(0, (25, _snapshot(work)))
@@ -779,6 +785,20 @@ def _local_drop_items(mid):
     Unknown groups fail without consuming the box.
     """
     import secrets
+    if mid in (7201, 7202):
+        return [(base + mid - 7201, 0, 1) for base in (5005, 5009, 5013, 5017, 5021)]
+    if mid in (7211, 7212):
+        return [(7210, 0, 40 if mid == 7211 else 60)]
+    if mid == 7183:
+        return [(i, 0, 1) for i in range(7184, 7190)]
+    if mid == 7079:
+        return [secrets.choice(((30649,1,1), (20368,1,1), (4012,0,2), (3008,0,2)))]
+    if mid == 7080:
+        if secrets.randbelow(10) == 0:
+            return [(secrets.choice((30609, 20306)), 1, 1)]
+        return [secrets.choice(((130609,0,1), (4008,0,2)))]
+    if mid in (7165, 7166, 7167):
+        return [(secrets.choice((4002, 4006, 4010)) + mid - 7165, 0, 1)]
     if 7213 <= mid <= 7216:
         return [(base + mid - 7213, 0, 1) for base in (4001,4005,4009)]
     if mid == 7071:
@@ -795,6 +815,12 @@ def _local_drop_items(mid):
     if mid == 3124:
         return [(3122,0,2 + secrets.randbelow(4))]
     choices = {
+        7054:(7058,), 7084:(902,9010,1006,1007,1008), 7085:(130609,130363),
+        7086:tuple(range(130190,130215,4)), 7087:(130707,),
+        7037:(10212,10211,7160,5550,5553,5556,5562),
+        7038:(10212,10211,5552,5555,5558,5564),
+        7168:(1006,1007,1008,3003,3007), 7277:(7269,7270,7271),
+        7298:tuple(range(112000,112012)), 8409:(9103,),
         3121:tuple(range(3113,3121)), 3123:(3110,), 8401:(8302,8303,8002,8202),
         8402:(8102,8101,8001), 8403:(10212,10304),
     }
@@ -870,6 +896,37 @@ def use_material(state, raw, ctx):
     if len(stacks) != 1 or stacks[0]['num'] < count:
         return reply(2)
     stacks[0]['num'] -= count
+    if kind == 4:
+        from modules24.battle_stage import buff_effects
+        # SEA AccountBuffEffect 101/201/301 have a 72-hour cumulative limit.
+        chips = {6506:(101,1),6507:(201,1),6508:(301,1),
+                 6509:(101,8),6510:(201,8),6511:(301,8),6512:(101,24),6513:(101,24)}
+        if mid not in chips or count != 1 or state['main']['level'] >= int(spec['useMax']):
+            return reply(10)
+        effect, hours = chips[mid]
+        key = {101:'playerExpReward', 201:'avatarExpReward', 301:'scoinReward'}[effect]
+        active = candidate.setdefault('reward_chips', {})
+        now = business_clock24.timestamp(ctx)
+        until = max(now, active.get(key, {}).get('until', 0)) + hours * 3600
+        if until > now + 259200:
+            return reply(10)
+        active[key] = {'effect':effect, 'until':until}
+        from modules24.avatar_equip import equipment_snapshot
+        packets = equipment_snapshot(candidate, b'', ctx) + buff_effects(candidate, b'', ctx)
+        state.update(candidate)
+        return packets + reply(0)
+    if kind == 5:
+        # Local chronology already provides keys at the native unlock level.
+        # Never consume the disk twice or sell the same key back to the player.
+        from modules24.chronology24 import snapshot
+        chapter = int(spec['paraStr'])
+        row = ctx['chronology_catalog']['chapters'].get(chapter)
+        if not row or state['main']['level'] < int(row['minPlayerLevel']):
+            return reply(7)
+        return snapshot(state,b'',ctx) + reply(0)
+    if kind == 7:
+        # No playable Armada matrix to receive the exploration points.
+        return reply(14)
     rewards = bytearray()
     furniture = set()
     try:
@@ -893,7 +950,8 @@ def use_material(state, raw, ctx):
             wire, _ = ctx['grant_reward_no_sync'](candidate, reward)
             if kind == 2:
                 for item, level, num in reward['items']:
-                    meta = ctx['shop_materials'].get(item, {})
+                    meta = next((ctx[k][item] for k in ('shop_materials','shop_weapons','shop_stigmata',
+                                                          'gacha_fragment_rows') if item in ctx.get(k, {})), {})
                     rewards.extend(_bytes(3, encode('DropItem', {
                         'item_id':item,'level':level,'num':num,'rarity':int(meta.get('rarity',4))})))
             else:

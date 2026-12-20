@@ -97,6 +97,52 @@ def _equipment_target(state, catalog, descriptor):
     return kind, uid, inventory, item, catalog[table][item['id']]
 
 
+def working_gear(state):
+    return {r['id'] for k,r in state.get('dormitory',{}).get('facility_work',{}).items()
+            if k in ('3','4') and r.get('equipment')}
+
+
+def saved_loadouts(state):
+    story = state.get('extra_progress', {})
+    return story.get('sets', {}).get(str(1-story.get('mode',0)), {})
+
+
+def team_references(state, key):
+    for area, group in (('openworld_runtime','teams'), ('exboss_runtime','bosses')):
+        for row in state.get(area,{}).get(group,{}).values():
+            if row.get(key):
+                yield row[key]
+
+
+def protected_gear(state, kind):
+    ids = working_gear(state)
+    for slots in saved_loadouts(state).values():
+        ids.update(slots)
+    for refs in team_references(state, 'weapons' if kind==3 else 'stigmata'):
+        ids.update(refs)
+    return ids
+
+
+def evolve_refs(state, catalog, kind, uid, new_uid):
+    # Validate only affected loadouts. An unrelated stale slot must not lock the bag.
+    costs = {i['unique_id']: int(catalog[table][i['id']]['cost'])
+             for bag,table in (('weapon_list','weapondata'),('stigmata_list','stigmatadata'))
+             for i in state[bag] if i['id'] in catalog[table]}
+    for avatar in state['avatar_list']:
+        worn = [avatar.get(k,0) for k in SLOTS.values()]
+        stored = saved_loadouts(state).get(str(avatar['avatar_id']), [])
+        for slots in (worn, stored):
+            if uid not in slots:
+                continue
+            slots[slots.index(uid)] = new_uid
+            if sum(costs.get(i,0) for i in slots) > int(catalog['avatarleveldata'][avatar['level']]['cost']):
+                raise ValueError('evolution would overload a loadout')
+    for refs in team_references(state, 'weapons' if kind==3 else 'stigmata'):
+        for index, old in enumerate(refs):
+            if old == uid:
+                refs[index] = new_uid
+
+
 def equipment_grow(state, req_bytes, ctx, evolve=False):
     from copy import deepcopy
     import struct
@@ -108,6 +154,8 @@ def equipment_grow(state, req_bytes, ctx, evolve=False):
     rsp = 38 if evolve else 32
     try:
         kind, uid, inventory, item, meta = _equipment_target(preview, catalog, main)
+        if uid in working_gear(preview):
+            raise ValueError('equipment in training')
         costs = {}
         for row in ingredients:
             if row.get(1) != 1 or not row.get(2) or not row.get(3):
@@ -146,7 +194,7 @@ def equipment_grow(state, req_bytes, ctx, evolve=False):
                 bonus = f32(float(bonus_row['weaponExpBonus' if kind == 3 else 'stigmataExpBonus']) / 100) if bonus_row else 1.0
                 gain = f32(gain + f32(f32(base * f32(count)) * bonus))
             gain = int(gain)
-            if gain <= 0 or level >= int(meta['maxLv']) and item.get('exp', 0) >= int(levels[level]['Type' + meta['expType']]):
+            if gain <= 0 or level >= int(meta['maxLv']):
                 raise ValueError('equipment EXP unavailable')
             # SEA 2.4 client preview on material 3000 shows 200 coins for
             # 200 EXP; charge the displayed amount for this compatibility rule.
@@ -164,6 +212,7 @@ def equipment_grow(state, req_bytes, ctx, evolve=False):
             replacement = dict(item, unique_id=new_uid, id=next_id, level=1, exp=0)
             preview[inventory].remove(item)
             preview[inventory].append(replacement)
+            evolve_refs(preview, catalog, kind, uid, new_uid)
             if kind == 4 and str(uid) in preview.get('stigmata_affixes', {}):
                 preview['stigmata_affixes'][str(new_uid)] = preview['stigmata_affixes'].pop(str(uid))
             for avatar in preview['avatar_list']:
@@ -442,11 +491,16 @@ def disjoin_equipment(state, req_bytes, ctx):
         items = {x['unique_id']: x for x in preview[key]}
         if len(items) != len(preview[key]): raise ValueError('duplicate uid')
         equipped = {a.get(slot, 0) for a in preview['avatar_list'] for slot in SLOTS.values()}
+        from modules24.island_data24 import GRAND_KEY_WEAPONS
+        keys = {i for ids in GRAND_KEY_WEAPONS.values() for i in ids}
+        equipped.update(protected_gear(preview,kind))
         outputs = {}; price = 0
         for uid in uids:
             item = items[uid]
             if uid in equipped or item.get('is_protected', False): raise ValueError('protected or equipped')
             meta = catalog[table][item['id']]
+            if kind == 3 and item['id'] in keys:
+                raise ValueError('divine key')
             price += int(meta['DisjoinScoinCost'])
             for part in meta['DisjoinAddMaterial'].split(','):
                 if not part: continue
@@ -637,7 +691,7 @@ def grow_avatar(state, req_bytes, ctx):
     level, exp = avatar['level'], avatar.get('exp', 0)
     if not 1 <= level <= cap or exp > int(levels[level]['exp']):
         raise ValueError('invalid avatar level or experience')
-    if level == cap and exp == int(levels[level]['exp']):
+    if level == cap:
         return [(36, b'\x08\x03')]
     f32 = lambda x: struct.unpack('<f', struct.pack('<f', x))[0]
     bonus_row = catalog['materialavatarexpbonusdata'].get(material_id)
@@ -720,7 +774,7 @@ def add_goodfeel(state, req_bytes, ctx):
         amount -= 1 << 32
     avatar = next((a for a in state.get("avatar_list", [])
                    if a.get("avatar_id") == avatar_id), None)
-    if not avatar_id or avatar is None or amount < 0:
+    if not avatar_id or not avatar or not avatar.get('star') or amount < 0:
         return [(155, b"\x08\x01")]
     avatar["touch_goodfeel"] = min(0xffffffff, avatar.get("touch_goodfeel", 0) + amount)
     avatar["today_has_add_goodfeel"] = min(0xffffffff, avatar.get("today_has_add_goodfeel", 0) + amount)
@@ -795,7 +849,7 @@ def dress_equipment(state, req_bytes, ctx):
     avatar_id, slot, uid = values.get(1, 0), values.get(2, 0), values.get(3, 0)
     avatars = state.get('avatar_list', [])
     avatar = next((a for a in avatars if a.get('avatar_id') == avatar_id), None)
-    if avatar is None:
+    if not avatar or not avatar.get('star') or uid in working_gear(state):
         return [(40, b'\x08\x02')]
     if slot not in SLOTS or (slot == 1 and uid == 0):
         return [(40, b'\x08\x05')]
@@ -912,13 +966,13 @@ def _sell(state, raw, ctx):
         item = next((r for r in work[key] if r['unique_id']==uid),None)
         if not item:
             return fail(2)
-        if uid in worn:
+        if uid in worn or uid in protected_gear(work,kind):
             return fail(3)
         if item.get('is_protected'):
             return fail(5)
         if kind == 3 and item['id'] in special:
             return fail(10)
-        # In 2.4 the current facility handlers store avatar IDs, not gear UIDs.
+        # Keep legacy explicit equipment references protected too.
         if any(v.get('equipment_unique_id')==uid for v in
                work.get('dormitory',{}).get('facility_work',{}).values()):
             return fail(11)

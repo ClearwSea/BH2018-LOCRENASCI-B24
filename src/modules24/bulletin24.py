@@ -92,8 +92,58 @@ UPDATE_CONTENT_V020 = (
     '鸣谢 Hssssssssi，以及各位AI。'
 )
 
+UPDATE_CONTENT_V027 = (
+    '<color=#FF4040FF>当前版本为V0.2.7</color>。\n'
+    '此版本由独立打包器构建，尚未完成整包验收。\n'
+    '如遇BUG，请提交issue反馈。\n'
+    '\n'
+    '<color=#00C3FFFF>本次修复与改进</color>\n'
+    '1.\xa0<color=#FF4040FF>尝试修复</color><b>关卡与远征结算异常</b>，\n'
+    '改善远征领取后经验未增加、角色碎片误入材料栏，\n'
+    '以及部分关卡在仓库已满时无法正常结算的问题。\n'
+    '2.\xa0<color=#FF4040FF>尝试修复</color><b>基地探险与宿舍异常</b>，\n'
+    '改善探险任务刷新后消失、加速或取消时消耗异常，\n'
+    '以及宿舍工作结算和房屋升级完成提示异常的问题。\n'
+    '3.\xa0<color=#FF4040FF>尝试修复</color><b>装备进化与回收异常</b>，\n'
+    '改善装备进化后负重超限、备用配装中的装备被误回收，\n'
+    '以及许愿时误选其他玩法正在使用的圣痕的问题。\n'
+    '4.\xa0<color=#FF4040FF>尝试修复</color><b>道具使用与奖励领取异常</b>，\n'
+    '改善个别材料已满时无法开启其他宝箱，\n'
+    '以及部分签到、VIP奖励在仓库已满时无法领取的问题。\n'
+    '5.\xa0<color=#FF4040FF>尝试修复</color><b>邮件领取异常</b>，\n'
+    '改善「一键收取」后附件未到账的问题。\n'
+    '容量不足时，暂时无法领取的邮件将整封保留。\n'
+    '6.\xa0<color=#FF4040FF>优化</color><b>存档备份与保存</b>，\n'
+    '切换存档前自动备份当前存档，保留最近20份切档备份。\n'
+    '压缩较长的历史记录，减少存档占用的空间。\n'
+    '\n'
+    '<color=#00C3FFFF>温馨提示</color>\n'
+    '部分关卡、签到及VIP奖励因容量不足暂未到账时，\n'
+    '请腾出空间后重新登录。邮件附件请在到期前再次领取。\n'
+    '\n'
+    '更新后可继续使用原有存档及资源包。\n'
+    '旧版无法读取新版压缩的历史记录，如需退回旧版，\n'
+    '请使用<color=#FF4040FF>更新前导出的存档</color>。\n'
+    '\n'
+    '<color=#00C3FFFF>更新提示</color>\n'
+    '手机与模拟器同步更新。X86版仍为实验性支持，推荐使用\n'
+    '<color=#00C3FFFF>雷电模拟器9.5.39.0（Android9）</color>。\n'
+    '覆盖安装前，请先在启动页导出当前存档并妥善保管。\n'
+    '\n'
+    '<color=#00C3FFFF>问题反馈</color>\n'
+    '如遇异常，请提交issue，并尽可能提供以下信息：\n'
+    '启动页完整版本号、手机型号或模拟器版本、Android版本，\n'
+    '以及操作步骤、使用角色及报错截图。\n'
+    '如涉及存档，请保留并上传出错时的存档，方便复现与排查。\n'
+    '感谢各位舰长的反馈！\n'
+    '\n'
+    '——来自 <color=#00C3FFFF>GITHUB/ClearwSea</color>\n'
+    '鸣谢 Hssssssssi，以及各位AI。'
+)
+
+
 UPDATE_CONTENT_V026 = (
-    '<color=#FF4040FF>当前版本为V0.2.6</color>。\n'
+    '<color=#FF4040FF>该公告面向V0.2.6</color>。\n'
     '此版本由独立打包器构建，尚未完成整包验收。\n'
     '如遇BUG，请提交issue反馈。\n'
     '\n'
@@ -256,6 +306,7 @@ def response(values, image_paths=None):
     # Keep V2.4 offline guide (weight=1000) permanently above update notices (weight=100);
     # the native client elevates unread notices above read ones automatically.
     rows = [row(201801 + kind, kind, 1000, 'V2.4离线版说明', CONTENT, 'announcement', now) for kind in (0, 1)]
+    rows += [row(201881 + kind, kind, 107, '更新公告V0.2.7', UPDATE_CONTENT_V027, 'update', now) for kind in (0, 1)]
     rows += [row(201871 + kind, kind, 106, '更新公告V0.2.6', UPDATE_CONTENT_V026, 'update', now) for kind in (0, 1)]
     rows += [row(201861 + kind, kind, 105, '更新公告V0.2.5', UPDATE_CONTENT_V025, 'update', now) for kind in (0, 1)]
     rows += [row(201851 + kind, kind, 104, '更新公告V0.2.3', UPDATE_CONTENT_V023, 'update', now) for kind in (0, 1)]

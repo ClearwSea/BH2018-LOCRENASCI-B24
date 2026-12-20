@@ -34,7 +34,7 @@ def main():
         ("sea_xapk", "① 东南亚服 2.4 主包 (XAPK)", "file", [("XAPK/APK", "*.xapk *.apk *.zip"), ("全部", "*.*")], f"参考 SHA-256: {SEA_REFERENCE_SHA[:16]}..."),
         ("donor_apk", "② 国服体验版 2.4 参考客户端 (APK)", "file", [("APK", "*.apk"), ("全部", "*.*")], f"非完整 2.4 · 参考 SHA-256: {DONOR_REFERENCE_SHA[:16]}..."),
         ("resources7x", "③ 7.x PC 资源目录 (StreamingAssets)", "dir", None, "需直接包含 Video/ 文件夹"),
-        ("supplements", "④ 2018 补充资源包 (Supplements ZIP)", "file", [("ZIP", "*.zip"), ("全部", "*.*")], "含 16 个舰桥摸头包 + 海报图标 + 14 段缺失 CG"),
+        ("supplements", "④ 2018 补充资源包 (Supplements ZIP)", "file", [("ZIP", "*.zip"), ("全部", "*.*")], "含 16 个舰桥摸头包 + 海报图标 + 16 段缺失 CG"),
         ("output", "输出目录（自动建子目录）", "dir", None, "生成 APK 与 client-videos-24.zip"),
         ("keystore", "签名密钥（留空自动生成并复用）", "file", [("Keystore", "*.jks *.p12 *.keystore"), ("全部", "*.*")], "默认保存于 user-data/keys/bh2018-release.jks"),
     ]

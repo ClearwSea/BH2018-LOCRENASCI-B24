@@ -11,28 +11,38 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class ServerService extends Service {
+    public void rewardNotice(String text) {
+        new Handler(Looper.getMainLooper()).post(() ->
+            android.widget.Toast.makeText(getApplicationContext(), text, android.widget.Toast.LENGTH_LONG).show());
+    }
+
     public static final int STOP = 8;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayList<Messenger> stopReplies = new ArrayList<>();
-    private boolean running;
+    private volatile boolean running;
     private boolean stopping;
     private boolean stopped;
     private final Messenger endpoint = new Messenger(new Handler(Looper.getMainLooper(), m -> {
         if (m.replyTo == null || m.what < 1 || m.what > STOP) return true;
         if (m.what == STOP) { requestStop(m.replyTo); return true; }
-        if (stopping) { respond(m.replyTo, 2, "游戏服务正在关闭"); return true; }
+        if (stopping || worker.isShutdown()) { respond(m.replyTo, 2, "游戏服务正在关闭"); return true; }
         final int op = m.what; final Messenger reply = m.replyTo;
         worker.execute(() -> {
             try {
                 if (!Python.isStarted()) Python.start(PythonPlatform.create(this));
-                if (!running) {
+                if (!running && op == 1) {
                     Python.getInstance().getModule("process_guard").callAttr("acquire", this);
                     try { Python.getInstance().getModule("r15_entry").callAttr("start", this, op == 1); }
                     catch (Throwable error) { Python.getInstance().getModule("process_guard").callAttr("release"); throw error; }
                     running = true;
                 }
                 if (op != 1) {
+                    if (!running) {
+                        Python.getInstance().getModule("process_guard").callAttr("acquire", this);
+                        try { Python.getInstance().getModule("r15_entry").callAttr("prepare", this); }
+                        catch (Throwable error) { Python.getInstance().getModule("process_guard").callAttr("release"); throw error; }
+                    }
                     Python.getInstance().getModule("r15_entry").callAttr("stop");
                     try {
                         com.chaquo.python.PyObject entry = Python.getInstance().getModule("r15_entry");
@@ -71,7 +81,7 @@ public class ServerService extends Service {
     private void requestStop(Messenger client) {
         if (stopped) { if (client != null) respond(client, STOP, null); return; }
         if (client != null) stopReplies.add(client);
-        if (stopping) return;
+        if (stopping || worker.isShutdown()) return;
         stopping = true;
         worker.execute(() -> {
             String failure = null;
@@ -108,7 +118,7 @@ public class ServerService extends Service {
     }
     @Override public void onDestroy() {
         stopping = true;
-        worker.execute(() -> {
+        if (!worker.isShutdown()) worker.execute(() -> {
             try { drainRuntime(); }
             catch (Throwable e) { Log.e("R15Server", "Shutdown failed; retaining guard", e); }
         });

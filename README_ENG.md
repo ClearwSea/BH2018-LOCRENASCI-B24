@@ -17,6 +17,9 @@
     <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/releases/latest">📥 Download Main Package</a> ·
     <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest">🧱 Download Universal Base</a> ·
     <a href="#quick-start">🚀 Quick Start</a> ·
+    <a href="#build">🛠️ Build Instructions</a> ·
+    <a href="#tested-devices">📱 Will It Run on My Device?</a> ·
+    <a href="#source">📖 Docs &amp; Source</a> ·
     <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.en.md">🤖 Agent Guide</a>
   </p>
 
@@ -56,6 +59,8 @@ Build an offline Android client for the 2018 SEA 2.4 game. The game and its Pyth
 | **7.x PC Windows `StreamingAssets`** | Select the folder directly containing `Video/` for CG conversion |
 | **Supplemental ZIP** | Select the downloaded supplement for additional images and CGs |
 
+<a id="build"></a>
+
 ## Choose a build target
 
 | Builder option | CLI argument | APK output |
@@ -68,13 +73,45 @@ Both APKs share one `client-videos-24.zip` containing the OBB and CGs. Check `bu
 
 ## Install and update
 
-1. Choose A32 for phones with 32-bit ARM support or working system translation. X86 requires an emulator that runs 32-bit x86 apps. Tested on Android 9 with a Sony SOV36 and LDPlayer 9.5.39.0. Smoke tests covered upgrades, existing saves, notices, equipment lists and GM search. Other environments and gameplay may vary.
+1. Choose A32 for phones with 32-bit ARM support or working system translation. X86 requires an emulator that runs 32-bit x86 apps.
 2. Before upgrading or switching builds, export the save outside the app and keep the original signing key. Back up and migrate `user-data/` when replacing the builder. Rebuild and install the APK to update the game.
 3. Check the launcher’s `[A32]` or `[X86]` label. If compatibility warnings appear, verify the selected build before proceeding. Keep your save and avoid uninstalling or clearing app data.
 4. Starting with v0.2.7, the launcher backs up the current save before switching and rotates the latest 20 new automatic backups. Older backups and manual exports are preserved. Export a separate copy before upgrading or uninstalling. For downgrades, use that original copy because earlier releases cannot read compressed histories.
 5. On first launch, import the **same-build** `client-videos-24.zip` without extracting it. Create or import a save in the Save Editor and log in offline. If LDPlayer shows phone verification, confirm, deny the Android phone permission, then confirm the in-game prompt.
 
 [Report issues](https://github.com/ClearwSea/BH2018-LOCRENASCI-B24/issues) with the full launcher version and architecture, device or emulator version, Android version, reproduction steps and screenshots.
+
+<a id="tested-devices"></a>
+
+## 📱 Will It Run on My Device?
+
+### Phone or emulator?
+
+Choose **A32** for phones that run 32-bit ARM apps. Choose **X86** (experimental) for emulators that run 32-bit x86 apps.
+
+### Tested Android phones
+
+| Phone | OS | Processor | RAM | Target |
+| --- | --- | --- | --- | --- |
+| Sony SOV36 | Android 9 | Snapdragon 835 | 4 GB | A32 |
+
+### Tested emulators
+
+| Emulator | OS | Target | Coverage |
+| --- | --- | --- | --- |
+| LDPlayer 9.5.39.0 | Android 9 | X86 | Upgrade and smoke tests |
+
+Upgrade tests covered existing saves, notices, equipment lists and GM search. Other gameplay remains unverified.
+
+### What if my device isn’t listed?
+
+Check whether your system can install Android APKs and run 32-bit ARM apps natively or through translation. The brand or a 64-bit label alone cannot tell you. On a 64-bit-only system without working translation, try a listed emulator.
+
+<a id="source"></a>
+
+## Documentation and Source
+
+[Source code](src/) · [Build tools](src/packager24/) · [Changelog](CHANGELOG.md)
 
 ## License
 

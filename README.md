@@ -18,7 +18,8 @@
     <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/releases/latest">🧱 下载通用底座</a> ·
     <a href="#-选择使用方式">🚀 快速上手</a> ·
     <a href="#-windows-构建器首次使用与更新">🛠️ 构建说明</a> ·
-    <a href="#-详细参考源码导航与实测列表">📖 文档与源码</a> ·
+    <a href="#tested-devices">📱 什么设备能玩？</a> ·
+    <a href="#source">📖 文档与源码</a> ·
     <a href="https://github.com/ClearwSea/BH-LOCRENASCI-Builder/blob/main/docs/agent-guide.md">🤖 Agent 协作</a> ·
     <a href="https://github.com/ClearwSea/BH2018-LOCRENASCI-B24">⭐ 点亮小星星</a>
   </p>
@@ -141,7 +142,35 @@
 3. 首次使用时在启动页导入 `client-videos-24.zip`，无需解压。通过「存档编辑」新建存档或导入已有存档，再开始游戏。
 4. 雷电模拟器如出现「手机验证」，点击「确定」，在系统电话权限弹窗选择「拒绝」，再点击游戏提示中的「确定」。
 
-## 📚 详细参考、源码导航与实测列表
+<a id="tested-devices"></a>
+
+## 📱 什么设备能玩？
+
+### 手机还是模拟器？
+
+手机能运行 32 位 ARM 应用就选 **A32**。模拟器支持 32 位 x86 应用就选 **X86**（实验性）。
+
+### 已实测的安卓手机
+
+| 手机 | 系统 | 处理器 | 内存 | 运行方式 |
+| --- | --- | --- | --- | --- |
+| Sony SOV36 | Android 9 | Snapdragon 835 | 4 GB | A32 |
+
+### 已实测的模拟器
+
+| 模拟器 | 系统 | 构建目标 | 测试范围 |
+| --- | --- | --- | --- |
+| 雷电模拟器 9.5.39.0 | Android 9 | X86 | 覆盖安装及基础功能 |
+
+以下为实测环境，版本号仅用于复现。发布前最简回归包括覆盖安装、原存档登录、公告、装备滚动切换和 GM 编号搜索。测试未覆盖所有玩法和设备。
+
+### 我的设备不在列表里怎么办？
+
+先确认系统能安装 Android APK，并支持 32 位 ARM 应用或具备可用的转译层。仅凭品牌或“64 位”无法判断。纯 64 位系统如果没有可用的转译层，建议选上表中的模拟器。
+
+<a id="source"></a>
+
+## 📚 文档与源码
 
 <details>
 <summary>🧭 源码目录导航（点击展开）</summary>
@@ -155,18 +184,6 @@
 | `src/build_*.py`、`src/client_patches24.py` | Dispatch / 原生库 / 客户端兼容补丁与独立 APK 组装逻辑 |
 | `launch_gui.py` | 图形构建器启动入口 |
 | `tests/` | 构建与双架构检查、服务端业务、装备、宿舍、深渊及开放世界等回归测试 |
-
-</details>
-
-<details>
-<summary>📱 已实测设备列表（点击展开）</summary>
-
-以下为实测环境，版本号仅用于复现。发布前最简回归包括覆盖安装、原存档登录、公告、装备滚动切换和 GM 编号搜索。测试未覆盖所有玩法和设备。
-
-| 环境 | 系统 | 构建目标 |
-| --- | --- | --- |
-| SONY SOV36（Snapdragon 835，4 GB） | Android 9 | A32 手机 |
-| 雷电模拟器 9.5.39.0 | Android 9 | X86 模拟器（实验性） |
 
 </details>
 

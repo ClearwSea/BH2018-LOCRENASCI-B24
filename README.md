@@ -88,7 +88,7 @@
 > [!TIP]
 > **本地磁盘空间规划**
 >
-> 单轮完整构建请为解压 XAPK/OBB、视频封装、中间 APK 和成品额外预留 **20 GiB** 可用空间；客户端原包、7.x PC 资源和底座工具包体积另计。
+> 单轮完整构建请为构建器处理客户端和 OBB 数据、视频封装、中间 APK 和成品额外预留 **20 GiB** 可用空间；客户端原包、7.x PC 资源和底座工具包体积另计。
 
 ## 🚀 选择使用方式
 
@@ -118,7 +118,7 @@
 
 | 输入项 | 说明与用途 |
 | --- | --- |
-| **1. SEA 2.4 客户端（XAPK）** | 提供游戏包体、OBB 数据与对应架构的原生库 |
+| **1. 东南亚服 2.4 完整客户端（APK）** | 参考来源的 1.38 GB 文件已包含客户端、原生库和 OBB 数据。第一栏直接选择下载的完整 `.apk` 文件，无需解压或改名 |
 | **2. 体验版 2.4（APK）** | 非完整 2.4 客户端，仅用于提取中文文本、数据表与构建期合成 `baked24.unity3d` / `DataVersion.unity3d` |
 | **3. 7.x PC Windows 资源目录** | 提供 89 段 CG 视频来源；选择直接包含 `Video/` 的 `StreamingAssets` 目录 |
 | **4. 独立补充资源 ZIP（`BH2018-LOCRENASCI-B24-Supplements`）** | 提供配套图片与 16 段补充 CG，格式与清单要求见 [assets/README.md](assets/README.md) |
@@ -194,7 +194,7 @@
 
 | 参考内容 | 第三方信息 |
 | --- | --- |
-| 东南亚服 2.4（XAPK） |  [Uptodown](https://honkai-impact-3.en.uptodown.com/android/download/91139047) |
+| 东南亚服 2.4（APK，1.38 GB） |  [Uptodown](https://honkai-impact-3.en.uptodown.com/android/download/91139047) |
 | 国服体验版 2.4（演示版） | [BV1zJ411N7Qz](https://www.bilibili.com/video/BV1zJ411N7Qz/) |
 | V7.0 PC 端资源 | [BV1xCpPezEeM](https://www.bilibili.com/video/BV1xCpPezEeM/) |
 

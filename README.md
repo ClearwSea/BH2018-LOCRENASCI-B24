@@ -123,6 +123,13 @@
 | **3. 7.x PC Windows 资源目录** | 提供 89 段 CG 视频来源；选择直接包含 `Video/` 的 `StreamingAssets` 目录 |
 | **4. 独立补充资源 ZIP（`BH2018-LOCRENASCI-B24-Supplements`）** | 提供配套图片与 16 段补充 CG，格式与清单要求见 [assets/README.md](assets/README.md) |
 
+### 网盘里这么多文件，我应该下载哪些？
+
+1. 从 [Uptodown](https://honkai-impact-3.en.uptodown.com/android/download/91139047) 取含扩展数据的 **东南亚服 2.4 XAPK**。再从[演示版视频简介](https://www.bilibili.com/video/BV1zJ411N7Qz/)的百度分享取 **国服 2.4 演示版 APK**。这两个客户端文件直接交给构建器。
+2. 打开 [7.0 视频简介](https://www.bilibili.com/video/BV1xCpPezEeM/)获取分享入口和访问码。天翼云盘只需 `bh3_7.0.zip`（约 **35.35 GiB**），跳过 Word 教程。迅雷目录可能不同。无需安装或运行 7.0，也不用配置 nginx。
+3. 在压缩包内找 `BH3_Data/StreamingAssets`。只取 `Video/*.usm`（本地样本约 6.24 GiB），跳过 `Audio`。保留层级，构建器选择 **`StreamingAssets`** 这一层。网盘若直接提供文件夹，可只下载上述部分。
+4. 整包下载时，另留解压和构建空间。若遇分卷，下载同一套全部分卷，从第一卷解压。目录不同或拿不准时，先把文件名和大小或遮住账号的截图发给 Agent。
+
 ### 选择构建目标
 
 | 界面选项 | 命令行参数 | 输出目录中的 APK |

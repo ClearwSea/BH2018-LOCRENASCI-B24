@@ -54,7 +54,7 @@ Build an offline Android client for the 2018 SEA 2.4 game. The game and its Pyth
 
 | Required Input | Purpose |
 | --- | --- |
-| **SEA 2.4 Full Client (APK)** | The 1.38 GB [Uptodown](https://honkai-impact-3.en.uptodown.com/android/download/91139047) file includes the client, native libraries and OBB. Select the complete `.apk` in the first field without extracting or renaming it. |
+| **SEA 2.4 Client (APK)** | Base Android V2.4 client, OBB, and native libraries |
 | **CN Trial 2.4 Client (APK)** | Supplies Chinese localization and build-time data synthesis |
 | **7.x PC Windows `StreamingAssets`** | Select the folder directly containing `Video/` for CG conversion |
 | **Supplemental ZIP** | Select the downloaded supplement for additional images and CGs |

@@ -59,13 +59,6 @@ Build an offline Android client for the 2018 SEA 2.4 game. The game and its Pyth
 | **7.x PC Windows `StreamingAssets`** | Select the folder directly containing `Video/` for CG conversion |
 | **Supplemental ZIP** | Select the downloaded supplement for additional images and CGs |
 
-### Which files should I download?
-
-1. Get the **SEA 2.4 XAPK** with expansion data from [Uptodown](https://honkai-impact-3.en.uptodown.com/android/download/91139047). Also get the **CN 2.4 demo APK** from the Baidu share in the [demo description](https://www.bilibili.com/video/BV1zJ411N7Qz/). Select both client files directly in the builder.
-2. See the [7.0 video description](https://www.bilibili.com/video/BV1xCpPezEeM/) for share links and access codes. On Tianyi download only `bh3_7.0.zip` (about **35.35 GiB**). Skip the Word tutorial. Xunlei may differ. No need to install or run 7.0 or configure nginx.
-3. Find `BH3_Data/StreamingAssets` inside the archive. Keep only `Video/*.usm` (about 6.24 GiB in our sample). Skip `Audio`. Preserve the folder layout and select **`StreamingAssets`** in the builder. If loose folders are available, download just these inputs.
-4. Allow extra space for extraction and the build. For split archives download all matching volumes and extract from the first. If unsure, send the agent filenames and sizes or a screenshot with account details hidden.
-
 <a id="build"></a>
 
 ## Choose a build target
